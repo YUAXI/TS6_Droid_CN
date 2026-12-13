@@ -71,12 +71,10 @@ fun UserPanelSheet(
     onChangeNickname: (() -> Unit)? = null,
     /** Self panel only: open the status sheet (在线 / 离开 / 勿扰). */
     onChangeStatus: (() -> Unit)? = null,
-    /** Backdrop for the frosted panel, so the sheet matches the cards behind it. */
-    wallpaper: ImageBitmap? = null,
 ) {
     if (user == null) return
 
-    GlassBottomSheet(onDismissRequest = onDismiss, wallpaper = wallpaper) {
+    GlassBottomSheet(onDismissRequest = onDismiss) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             PanelAvatar(user.nickname, avatar)
             Spacer(Modifier.width(12.dp))
@@ -244,7 +242,7 @@ fun UserPanelSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.whisper_switch_label),
+                    text = stringResource(if (isWhisperTarget) R.string.whisper_remove_target else R.string.whisper_add_target),
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f),
                 )

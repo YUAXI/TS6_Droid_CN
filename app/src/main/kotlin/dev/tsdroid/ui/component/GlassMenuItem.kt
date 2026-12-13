@@ -17,13 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
-/**
- * One row of a frosted menu.
- *
- * The menus these belong to are [GlassCard]s drawn inside the screen (see [GlassDialog] for why a
- * `DropdownMenu` cannot be frosted), so their rows are plain composables rather than
- * `DropdownMenuItem`s, which assume the Material menu container.
- */
+
 @Composable
 fun GlassMenuItem(
     icon: ImageVector,

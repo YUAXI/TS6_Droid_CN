@@ -17,11 +17,11 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,17 +32,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,10 +51,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -75,14 +72,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.tsdroid.han.R
 import dev.tsdroid.ui.icon.AppIcons
+import dev.tsdroid.ui.theme.LocalAppearance
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -149,8 +146,6 @@ internal data class FloatingOverlayState(
  *   tap flashed a grey square. Pressed/selected states are explicit colours instead;
  * * surfaces are translucent app colours with a hairline border, which reads the same over a game, a
  *   video or a desktop;
- * * the bubble carries the app's own pink ([AppPink], the launcher icon's background) while nobody is
- *   talking, at half opacity so it does not hide what is underneath;
  * * a push-to-talk hold paints the bubble's rim and a ring around it, and the ring follows the
  *   microphone's level — the user can see that they are live, and that they are being heard,
  *   without having to ask the channel;
@@ -201,10 +196,14 @@ internal fun FloatingOverlay(
     // *content size* turned a 200ms reveal into about ten seconds. So the layout jumps straight to the
     // target size (one resize), and the reveal is animated *inside* the window instead — the panel
     // fades and scales in, and on the way back it fades out before the window shrinks to the bubble.
+    val appearance = LocalAppearance.current
     var showPanel by remember { mutableStateOf(expanded) }
     val reveal = remember { Animatable(if (expanded) 1f else 0f) }
-    LaunchedEffect(expanded) {
-        if (expanded) {
+    LaunchedEffect(expanded, appearance.reducedMotion) {
+        if (appearance.reducedMotion) {
+            showPanel = expanded
+            reveal.snapTo(1f)
+        } else if (expanded) {
             showPanel = true
             reveal.snapTo(0f)
             reveal.animateTo(1f, tween(REVEAL_ANIMATION_MS))
@@ -219,6 +218,7 @@ internal fun FloatingOverlay(
     Box(
         modifier = Modifier
             .wrapContentSize()
+            .graphicsLayer { alpha = appearance.overlayOpacity / 100f }
             .background(Color.Transparent)
             // The window follows this size. The service only records it here: a window must not be
             // moved from inside a layout callback.
@@ -435,9 +435,7 @@ private fun CollapsedBubble(
         Surface(
             modifier = Modifier.size(BubbleSize),
             shape = CircleShape,
-            // The launcher icon's own pink, half transparent: the icon stays legible while a game or a
-            // desktop keeps showing through. A talking avatar simply covers it.
-            color = AppPink.copy(alpha = AppPinkAlpha),
+            color = MaterialTheme.colorScheme.primaryContainer,
             border = BorderStroke(
                 width = when {
                     talking -> 2.5.dp
@@ -448,7 +446,7 @@ private fun CollapsedBubble(
                     whisperTint -> WhisperAmber
                     talking -> liveColor
                     speaking -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.outlineVariant
+                    else -> MaterialTheme.colorScheme.primary.copy(alpha = .34f)
                 },
             ),
         ) {
@@ -461,11 +459,11 @@ private fun CollapsedBubble(
                         contentScale = ContentScale.Crop,
                     )
                 } else {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                    Icon(
+                        imageVector = AppIcons.Headset,
                         contentDescription = stringResource(R.string.app_name),
-                        modifier = Modifier.fillMaxSize(0.78f),
-                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(.61f),
+                        tint = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
@@ -624,7 +622,7 @@ private fun ExpandedPanel(
         modifier = Modifier
             .width(PanelWidth)
             .heightIn(max = PanelMaxHeight),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(LocalAppearance.current.radius.dp),
         color = overlaySurface(),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -754,7 +752,7 @@ private fun PanelHeader(
         )
         Spacer(Modifier.width(4.dp))
         HeaderIconButton(
-            icon = Icons.Default.KeyboardArrowDown,
+            icon = AppIcons.Expand,
             contentDescription = stringResource(R.string.floating_overlay_collapse),
             onClick = onToggleExpand,
             iconSize = 20.dp,
@@ -777,7 +775,7 @@ private fun HeaderIconButton(
             .size(32.dp)
             .clip(CircleShape)
             .background(
-                if (pressed) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f) else Color.Transparent,
+                if (pressed) MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f) else Color.Transparent,
             )
             .clickable(
                 interactionSource = interaction,
@@ -850,7 +848,7 @@ private fun SegmentChip(
         shape = CircleShape,
         color = when {
             selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-            pressed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            pressed -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f)
             else -> Color.Transparent
         },
     ) {
@@ -933,7 +931,7 @@ private fun MembersList(members: List<FloatingOverlayMember>) {
                         )
                     } else {
                         Icon(
-                            imageVector = Icons.Default.Person,
+                            imageVector = AppIcons.Profile,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
@@ -1001,11 +999,18 @@ private fun ChannelsList(
     // passwords never trigger this — they simply move.
     LaunchedEffect(passwordRequiredChannel) {
         val channelId = passwordRequiredChannel ?: return@LaunchedEffect
-        channels.find { it.id == channelId }?.let {
+        channels.find { it.id == channelId && it.id != currentChannelId }?.let {
             passwordChannel = it
             password = ""
         }
         onPasswordPromptHandled()
+    }
+    LaunchedEffect(currentChannelId, channels, passwordChannel) {
+        val target = passwordChannel ?: return@LaunchedEffect
+        if (target.id == currentChannelId || channels.none { it.id == target.id }) {
+            passwordChannel = null
+            password = ""
+        }
     }
 
     // The overlay window is not focusable by default and cannot receive the IME
@@ -1092,7 +1097,7 @@ private fun ChannelsList(
                         // refuses and the service reports it, which opens the inline
                         // prompt below. A channel that asked once asks at once next
                         // time, without another failed move.
-                        if (channel.id in channelsNeedingPassword) {
+                        if (channel.hasPassword && channel.id in channelsNeedingPassword) {
                             passwordChannel = channel
                             password = ""
                         } else {
@@ -1136,7 +1141,7 @@ private fun ChannelsList(
                 }
                 if (current) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = AppIcons.Confirm,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(15.dp),
@@ -1250,7 +1255,7 @@ private fun HoldActionButton(
         color = if (active) {
             Color(0xFFFFB300).copy(alpha = if (pressed) 0.34f else 0.22f)
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)
         },
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1281,8 +1286,8 @@ private fun ActionButton(
         shape = CircleShape,
         color = when {
             active -> MaterialTheme.colorScheme.error.copy(alpha = if (pressed) 0.34f else 0.22f)
-            pressed -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
-            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            pressed -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.75f)
+            else -> MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)
         },
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1337,15 +1342,6 @@ private const val REVEAL_FADE_IN_MS = 120
 private const val REVEAL_MIN_SCALE = 0.88f
 
 /**
- * The app icon's background colour (`ic_launcher_background`), which is what the bubble wears while
- * nobody is talking.
- */
-private val AppPink = Color(0xFFFF69B4)
-
-/** Half transparent on purpose: the bubble must not hide much of what is behind it. */
-private const val AppPinkAlpha = 0.5f
-
-/**
  * 密聊 (whisper) colour, shared with the member list's amber ring: a private voice is
  * neither the blue of channel talk nor the app's live-microphone tint.
  */
@@ -1356,4 +1352,4 @@ private val WhisperAmber = Color(0xFFFFB300)
  * the system theme while still letting a game or a desktop show through at its edges.
  */
 @Composable
-private fun overlaySurface(): Color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+private fun overlaySurface(): Color = MaterialTheme.colorScheme.surfaceContainer

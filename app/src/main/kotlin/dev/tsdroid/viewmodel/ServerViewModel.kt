@@ -2,34 +2,32 @@ package dev.tsdroid.viewmodel
 
 import android.app.Application
 import android.content.ContentValues
-import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.os.Build
-import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Toast
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.compose.ui.graphics.ImageBitmap
-import dev.tsdroid.bridge.AvatarCache
 import dev.tsdroid.bridge.AudioBridge
+import dev.tsdroid.bridge.AvatarCache
 import dev.tsdroid.bridge.FileCache
 import dev.tsdroid.bridge.IconCache
 import dev.tsdroid.bridge.MicMode
 import dev.tsdroid.bridge.TsClient
 import dev.tsdroid.bridge.TsFileEntry
 import dev.tsdroid.bridge.VadGate
-import dev.tsdroid.han.R
 import dev.tsdroid.data.AwayStatus
 import dev.tsdroid.data.BookmarkStore
 import dev.tsdroid.data.MessageStore
-import dev.tsdroid.data.SettingsStore
 import dev.tsdroid.data.NicknameRules
 import dev.tsdroid.data.PrivateConversations
+import dev.tsdroid.data.SettingsStore
 import dev.tsdroid.data.UserAudioStore
+import dev.tsdroid.han.R
 import dev.tsdroid.service.ReconnectStatus
 import dev.tsdroid.service.TsConnectionService
 import dev.tsdroid.service.WhisperManager
@@ -41,15 +39,15 @@ import dev.tslib.ServerInfo
 import dev.tslib.User
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -351,9 +349,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     val enableFloatingWindow: StateFlow<Boolean> = settingsStore.enableFloatingWindow
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
-    val animeBackground: StateFlow<Boolean> = settingsStore.animeBackground
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-
     val noiseSuppression: StateFlow<Boolean> = settingsStore.noiseSuppression
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
@@ -470,6 +465,8 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                 settingsStore.vadThresholdDb.collect { audioBridge?.setVadThresholdDb(it) }
             }
             connectionService = service
+            _awayStatus.value = service.sessionStatus
+            _awayMessage.value = service.sessionAwayMessage
             queriedPermChannels.clear()
 
             viewModelScope.launch {
@@ -501,7 +498,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch {
                 // Newest "this channel wants its password" answer
                 service.tsClient.passwordRequiredFor.collect { id ->
-                    if (id != null) _passwordRequiredFor.value = id
+                    _passwordRequiredFor.value = id
                 }
             }
             viewModelScope.launch {
@@ -1001,14 +998,18 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
      * the microphone and keeps it closed for as long as it lasts, because the
      * away bit alone would tell the others but not silence us.
      */
-    fun setAwayStatus(status: AwayStatus) {
+    fun setAwayStatus(status: AwayStatus, text: String) {
+        val message = if (status == AwayStatus.ONLINE) "" else text.trim()
         val previous = _awayStatus.value
         // Re-tapping the chip that is already selected must not cost a command:
         // the server counts them and its flood protection rejects the ones after
         // the budget is gone (ClientIsFlooding), which is what used to make a
         // switched status never show up on other clients.
-        if (previous == status) return
+        if (previous == status && _awayMessage.value == message) return
         _awayStatus.value = status
+        _awayMessage.value = message
+        connectionService?.sessionStatus = status
+        connectionService?.sessionAwayMessage = message
         // The microphone gate only changes when do-not-disturb is entered or left;
         // ONLINE <-> AWAY must not send a mute command on top of the status one.
         if ((previous == AwayStatus.DND) != (status == AwayStatus.DND)) {
@@ -1020,43 +1021,21 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                 audioBridge?.setMuted(isPttMode.value)
             }
         }
-        viewModelScope.launch { tsClient?.setAway(status.away, status.message(_awayMessage.value)) }
+        viewModelScope.launch { tsClient?.setAway(status.away, status.message(message)) }
     }
 
-    /** Remember a custom away message and push it while we are actually away. */
-    fun setAwayMessage(text: String) {
-        _awayMessage.value = text
-        val status = _awayStatus.value
-        if (status == AwayStatus.ONLINE) return
-        viewModelScope.launch { tsClient?.setAway(true, status.message(text)) }
-    }
-
-    /**
-     * Text typed while密聊 is active goes to every online client target as an
-     * ordinary private message — same key, same conversation tab, same history
-     * as a message sent from the私信 tab. A group target reaches the members
-     * that hold it right now; channel targets receive voice only.
-     */
-    fun sendWhisperMessage(text: String) {
-        if (text.isBlank()) return
+    /** Snapshot recipients before confirmation. A new group member must not receive a reviewed message. */
+    fun whisperTextRecipients(): List<Pair<String, String>> {
         val targets = WhisperManager.targets
-        if (targets.isEmpty) return
-
-        val recipients = LinkedHashSet(targets.clients)
-        if (targets.groups.isNotEmpty()) {
-            _rawUsers.value.forEach { user ->
-                if (user.serverGroups.any { it in targets.groups }) {
-                    recipients += PrivateConversations.keyFor(user.uid, user.id)
-                }
+        return _rawUsers.value.asSequence()
+            .filter { it.id != myClientId }
+            .filter { user ->
+                targets.hasClient(PrivateConversations.keyFor(user.uid, user.id)) ||
+                    user.serverGroups.any(targets::hasGroup)
             }
-        }
-        for (key in recipients) {
-            if (clientIdForPeerKey(key) == null) {
-                Log.w(TAG, "Whisper target is offline, text not delivered: $key")
-                continue
-            }
-            sendPrivateMessage(key, text)
-        }
+            .map { PrivateConversations.keyFor(it.uid, it.id) to it.nickname }
+            .distinctBy { it.first }
+            .toList()
     }
 
     fun setAudioGain(gain: Float) {
@@ -1074,10 +1053,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setEnableFloatingWindow(enabled: Boolean) {
         viewModelScope.launch { settingsStore.setEnableFloatingWindow(enabled) }
-    }
-
-    fun setAnimeBackground(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.setAnimeBackground(enabled) }
     }
 
     fun setNoiseSuppression(enabled: Boolean) {

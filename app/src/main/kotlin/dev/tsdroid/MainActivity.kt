@@ -1,7 +1,7 @@
 package dev.tsdroid
 
-import android.os.Bundle
 import android.content.Context
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -10,21 +10,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.core.view.WindowCompat
+import dev.tsdroid.data.SessionSnapshotStore
 import dev.tsdroid.data.SettingsStore
-import dev.tsdroid.ui.theme.TsDroidTheme
+import dev.tsdroid.service.TsConnectionService
+import dev.tsdroid.ui.component.CrashReportOverlay
 import dev.tsdroid.ui.component.GlassOverlayHost
 import dev.tsdroid.ui.component.LocalGlassOverlayHost
 import dev.tsdroid.ui.component.rememberGlassOverlayHostState
 import dev.tsdroid.ui.screen.AppNavigation
 import dev.tsdroid.ui.screen.SplashScreen
-import dev.tsdroid.ui.component.AnimeWallpaperState
-import dev.tsdroid.ui.component.CrashReportOverlay
+import dev.tsdroid.ui.theme.LocalNightMode
+import dev.tsdroid.ui.theme.TsDroidTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import dev.tsdroid.service.TsConnectionService
 
 class MainActivity : ComponentActivity() {
 
@@ -48,34 +48,24 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            val context = LocalContext.current
-            val settingsStore = remember { SettingsStore(context) }
-
-            // Read once, here, on the way in: the splash decides from this whether it is waiting for
-            // a wallpaper at all, and the app it hands over to starts from the same answer. Letting
-            // the screens read it themselves meant their first frame assumed "no wallpaper" and
-            // painted an empty background until DataStore replied — one more frame of the very
-            // flicker the splash exists to rule out.
-            val animeBackground by settingsStore.animeBackground
-                .collectAsStateWithLifecycle(initialValue = null)
-
             var showSplash by remember { mutableStateOf(true) }
-            val seedColor = AnimeWallpaperState.dominantColor.value
-
-            TsDroidTheme(seedColor = if (showSplash) null else seedColor) {
+            TsDroidTheme {
+                val dark = LocalNightMode.current
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !dark
+                        isAppearanceLightNavigationBars = !dark
+                    }
+                }
                 Box(modifier = Modifier.fillMaxSize()) {
                     Surface(modifier = Modifier.fillMaxSize()) {
-                        val anime = animeBackground
-                        if (showSplash || anime == null) {
-                            SplashScreen(animeBackground = anime, onReady = { showSplash = false })
+                        if (showSplash) {
+                            SplashScreen(onReady = { showSplash = false })
                         } else {
-                            // One overlay slot for the whole app: a GlassDialog declared anywhere inside
-                            // the navigation graph lands here, at the root, so it can blur the wallpaper
-                            // and cover the floating bars instead of being clipped by whatever declared
-                            // it. See GlassDialog.kt.
+                            // Host dialogs above the floating bars, outside the calling screen's clip.
                             val overlayHost = rememberGlassOverlayHostState()
                             CompositionLocalProvider(LocalGlassOverlayHost provides overlayHost) {
-                                AppNavigation(initialAnimeBackground = anime)
+                                AppNavigation()
                             }
                             GlassOverlayHost(overlayHost)
                         }
@@ -91,15 +81,24 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        TsDroidApp.isAppForeground = true
         // The floating window exists for the time the app is *not* on screen: coming back hides it,
         // and the service brings it back the next time the app goes away. The service decides on its
         // own whether that is wanted (setting, permission, a live connection).
-        TsConnectionService.instance?.setAppInForeground(true)
+        val service = TsConnectionService.instance
+        if (service != null) {
+            service.setAppInForeground(true)
+        } else if (SessionSnapshotStore(this).exists()) {
+            // A background start may have been denied. The service checks the
+            // preference and attempt budget again before it opens a socket.
+            TsConnectionService.requestResume(this)
+        }
     }
 
     override fun onStop() {
         super.onStop()
         if (isChangingConfigurations) return
+        TsDroidApp.isAppForeground = false
         TsConnectionService.instance?.setAppInForeground(false)
     }
 }

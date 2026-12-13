@@ -1,15 +1,12 @@
 package dev.tsdroid.ui.component
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -17,7 +14,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,7 +23,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -36,35 +31,47 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.tsdroid.ui.theme.LocalAppearance
+import dev.tsdroid.ui.theme.LocalNightMode
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * One entry of [LiquidGlassNavBar].
@@ -72,418 +79,275 @@ import androidx.compose.ui.unit.dp
 data class LiquidGlassNavItem(
     val icon: ImageVector,
     val label: String,
+    val unread: Int = 0,
 )
 
-/**
- * The frosted surface every panel and card is built from: the wallpaper actually behind the pane,
- * blurred, with the reference's inset bottom shadow, a specular rim and a soft drop shadow on top.
- *
- * When [wallpaper] is null — the anime background is switched off, or nothing has been decoded yet
- * — the pane paints its own `backgroundColor` instead, so a card still reads as a surface.
- */
 @Composable
-fun LiquidGlassPanel(
+fun AppPanel(
     modifier: Modifier = Modifier,
-    wallpaper: ImageBitmap? = null,
     shape: Shape = RoundedCornerShape(28.dp),
-    elevation: Dp = 10.dp,
+    elevation: Dp = 8.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-    content: @Composable BoxScope.(contentColor: Color) -> Unit,
+    content: @Composable BoxScope.(Color) -> Unit,
 ) {
-    Box(
-        modifier = modifier
-            .shadow(
-                elevation = elevation,
-                shape = shape,
-                clip = false,
-                ambientColor = Color.Black.copy(alpha = 0.22f),
-                spotColor = Color.Black.copy(alpha = 0.25f),
-            )
-            .clip(shape),
-    ) {
-        LiquidGlassSurface(
-            wallpaper = wallpaper,
-            shape = shape,
-            // Deliberately not matchParentSize(): the content must be able to size this panel.
-            // The backdrop is painted in the draw phase, which never takes part in measurement, so
-            // a pane can no longer be inflated by its own backdrop.
-            modifier = Modifier,
-        ) { contentColor ->
-            Box(modifier = Modifier.padding(contentPadding)) {
-                content(contentColor)
-            }
-        }
+    val colors = MaterialTheme.colorScheme
+    Box(modifier.shadow(elevation, shape).background(colors.surfaceContainer, shape)
+        .clip(shape).padding(contentPadding)) {
+        content(colors.onSurface)
     }
 }
 
-/**
- * A compact frosted surface for list rows and grouped settings: the same material as
- * [LiquidGlassPanel], with a lighter shadow so a long list does not read as a pile of slabs.
- *
- * The backdrop-derived colour is published as `LocalContentColor`, so any inner [Text] or [Icon]
- * that does not set an explicit colour adapts to whatever is actually behind the glass instead of
- * assuming a light background.
- */
 @Composable
-fun GlassCard(
+fun AppCard(
     modifier: Modifier = Modifier,
-    wallpaper: ImageBitmap? = null,
-    shape: Shape = RoundedCornerShape(22.dp),
-    elevation: Dp = 3.dp,
+    shape: Shape = RoundedCornerShape(LocalAppearance.current.radius.dp),
+    elevation: Dp = 2.dp,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     content: @Composable () -> Unit,
 ) {
-    LiquidGlassPanel(
-        modifier = modifier,
-        wallpaper = wallpaper,
-        shape = shape,
-        elevation = elevation,
-        contentPadding = contentPadding,
-    ) { contentColor ->
-        CompositionLocalProvider(LocalContentColor provides contentColor) {
-            content()
-        }
+    AppPanel(modifier, shape, elevation, contentPadding) { ink ->
+        CompositionLocalProvider(LocalContentColor provides ink) { content() }
     }
 }
 
-/**
- * iOS 26 style floating navigation bar: a capsule surface with a selection pill that glides
- * between items on a spring.
- */
 @Composable
 fun LiquidGlassNavBar(
     items: List<LiquidGlassNavItem>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    wallpaper: ImageBitmap? = null,
     barHeight: Dp = 64.dp,
     /** Width given to each item. The capsule hugs the items instead of filling the window. */
     itemWidth: Dp = 92.dp,
     horizontalMargin: Dp = 16.dp,
     topMargin: Dp = 8.dp,
     bottomMargin: Dp = 12.dp,
+    pagePosition: Float? = null,
 ) {
     if (items.isEmpty()) return
-    val dark = isSystemInDarkTheme()
-    val capsule = CircleShape
-
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(
-                start = horizontalMargin,
-                end = horizontalMargin,
-                top = topMargin,
-                bottom = bottomMargin,
-            ),
-        // Centred, and only as wide as its items: a two-item bar reads as a compact capsule
-        // rather than a rail spanning the whole window.
+        modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(horizontal = horizontalMargin).padding(top = topMargin, bottom = bottomMargin),
         contentAlignment = Alignment.Center,
     ) {
-        // Hug the items, but never exceed the available width: as entries are added the slot
-        // shrinks so the capsule stays inside the window instead of being clipped.
-        val capsuleWidth = minOf(itemWidth * items.size, maxWidth)
-        val slotWidth = capsuleWidth / items.size
-        Box(
-            modifier = Modifier
-                .width(capsuleWidth)
-                .height(barHeight)
-                .clip(capsule),
-        ) {
-            val pillInset = 6.dp
+        LiquidTabs(
+            items, selectedIndex, onSelect,
+            Modifier.width(minOf(itemWidth * items.size, maxWidth)).height(barHeight),
+            pagePosition = pagePosition,
+        )
+    }
+}
 
-            LiquidGlassSurface(
-                wallpaper = wallpaper,
-                shape = capsule,
-                modifier = Modifier.matchParentSize(),
-            ) { contentColor ->
-                // Selection pill — a brighter sliver of the same glass.
-                val halo = if (contentColor.luminance() > 0.5f) {
-                    Color.Black.copy(alpha = 0.45f)
-                } else {
-                    Color.White.copy(alpha = 0.65f)
-                }
-                val pillOffset by animateDpAsState(
-                    targetValue = slotWidth * selectedIndex + pillInset,
-                    animationSpec = spring(
-                        dampingRatio = 0.72f,
-                        stiffness = Spring.StiffnessMediumLow,
-                    ),
-                    label = "liquidGlassPill",
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = pillOffset)
-                        .width(slotWidth - pillInset * 2)
-                        .height(barHeight - 12.dp)
-                        .clip(capsule)
-                        // A brighter sliver of the same frosted material: a translucent white wash
-                        // over the bar's own backdrop, which composites into exactly what a smaller,
-                        // brighter pane of the same glass would look like. An opaque theme fill (the
-                        // previous secondaryContainer) read as a slab of a different material.
-                        .background(Color.White.copy(alpha = if (dark) 0.22f else 0.34f))
-                        .border(
-                            width = 0.75.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                            shape = capsule,
-                        ),
-                )
-
-                Row(modifier = Modifier.fillMaxSize()) {
-                    items.forEachIndexed { index, item ->
-                        val selected = index == selectedIndex
-                        val tint by animateColorAsState(
-                            targetValue = if (selected) contentColor
-                            else contentColor.copy(alpha = 0.72f),
-                            animationSpec = tween(durationMillis = 200),
-                            label = "liquidGlassTint$index",
-                        )
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (selected) 1.08f else 1f,
-                            animationSpec = spring(
-                                dampingRatio = 0.6f,
-                                stiffness = Spring.StiffnessMedium,
-                            ),
-                            label = "liquidGlassScale$index",
-                        )
-                        val interaction = remember { MutableInteractionSource() }
-
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .selectable(
-                                    selected = selected,
-                                    interactionSource = interaction,
-                                    indication = null,
-                                    role = Role.Tab,
-                                    onClick = { onSelect(index) },
-                                ),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label,
-                                tint = tint,
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    },
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                text = item.label,
-                                color = tint,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    shadow = Shadow(
-                                        color = halo,
-                                        offset = Offset.Zero,
-                                        blurRadius = 4f,
-                                    ),
-                                ),
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
+/** Selection is committed only on release. A cancelled drag always returns to the active page. */
+@Composable
+fun LiquidTabs(
+    items: List<LiquidGlassNavItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    pagePosition: Float? = null,
+) {
+    if (items.isEmpty()) return
+    val prefs = LocalAppearance.current
+    val select by rememberUpdatedState(onSelect)
+    val count = items.size
+    var finger by remember { mutableStateOf<Float?>(null) }
+    val tracking = finger != null || pagePosition != null
+    var raised by remember { mutableStateOf(false) }
+    var touch by remember { mutableStateOf(0) }
+    LaunchedEffect(tracking, touch) {
+        if (tracking || raised || touch > 0) {
+            raised = true
+            if (!tracking) {
+                kotlinx.coroutines.delay(75)
+                raised = false
             }
         }
     }
-}
-
-/**
- * Size of the composition root: the layout the full-screen wallpaper fills, and therefore the
- * space a pane's backdrop position is measured in.
- */
-private fun LayoutCoordinates.rootLayoutSize(): IntSize {
-    var current: LayoutCoordinates = this
-    while (true) {
-        current = current.parentLayoutCoordinates ?: return current.size
-    }
-}
-
-/**
- * The frosted material itself: the wallpaper behind the pane, blurred, with a legibility veil, the
- * reference's inset bottom shadow and a specular rim on top.
- */
-@Composable
-private fun LiquidGlassSurface(
-    wallpaper: ImageBitmap?,
-    shape: Shape,
-    modifier: Modifier = Modifier,
-    /**
-     * Painted behind the content when there is no wallpaper to blur — and only then.
-     *
-     * Opaque on purpose, and a container token rather than `surface`: the page behind a pane *is*
-     * `surface`, so a translucent `surface` fill composites to exactly the background colour and the
-     * pane stops reading as a surface at all. With the anime background switched off, that left the
-     * cards and the floating bar as hollow outlines with their own shadow showing through the middle.
-     * `Color.Transparent` leaves only the rim, for a pane that must stay fully see-through.
-     */
-    backgroundColor: Color = MaterialTheme.colorScheme.surfaceContainer,
-    content: @Composable BoxScope.(contentColor: Color) -> Unit,
-) {
-    val dark = isSystemInDarkTheme()
-
-    // Where this pane sits inside the root: the offset the backdrop is positioned from. Only ever
-    // read in the draw phase below, so scrolling — which changes it every frame — redraws the pane
-    // instead of recomposing it.
-    var paneLeft by remember { mutableStateOf(0f) }
-    var paneTop by remember { mutableStateOf(0f) }
-    var rootSize by remember { mutableStateOf(IntSize.Zero) }
-
-    // One blurred copy of the wallpaper, shared by every pane and rebuilt only when the wallpaper or
-    // the root changes — never once per pane, and never per frame.
-    val frosted = rememberFrostedWallpaper(wallpaper, rootSize)
-    // Whether anything is painted behind this pane at all. The blurred copy may still be building;
-    // until it arrives the pane simply stays transparent over the wallpaper the background paints.
-    val hasBackdrop = wallpaper != null
-
-    // Milky veil over the blurred backdrop — this is the frosted finish. Skipped for a pane that owns
-    // no background at all and must stay see-through.
-    val veil = when {
-        backgroundColor == Color.Transparent -> Color.Transparent
-        !hasBackdrop -> Color.Transparent
-        dark -> Color.White.copy(alpha = 0.30f)
-        else -> Color.White.copy(alpha = 0.46f)
-    }
-    // Vibrancy: choose the label colour from what the pane actually shows. The wallpaper's mean
-    // luminance is measured once, while the blurred copy is built; the veil is nearly white, so it
-    // is folded in before the decision.
-    val effectiveLuma = frosted?.let { it.meanLuma * (1f - veil.alpha) + veil.alpha }
-    val lightBackdrop = effectiveLuma?.let { it >= 0.5f } ?: !dark
-    val contentColor = when {
-        !hasBackdrop -> MaterialTheme.colorScheme.onSurface
-        lightBackdrop -> Color.Black.copy(alpha = 0.88f)
-        else -> Color.White.copy(alpha = 0.96f)
-    }
-    // The sheen and the inset shading only read as material over a backdrop; on the flat fallback
-    // they would be a gradient artefact on a solid card.
-    val topHighlight = when {
-        !hasBackdrop -> 0f
-        lightBackdrop -> 0.12f
-        else -> 0.24f
-    }
-    val insetShadow = when {
-        !hasBackdrop -> 0f
-        lightBackdrop -> 0.07f
-        else -> 0.14f
-    }
-
-    Box(
-        modifier = modifier
-            .onGloballyPositioned { coordinates ->
-                val position = coordinates.positionInRoot()
-                paneLeft = position.x
-                paneTop = position.y
-                rootSize = coordinates.rootLayoutSize()
-            }
-            .clip(shape)
-            // The backdrop is painted here, in the draw phase, clipped to the pane's own size. Its
-            // position comes from the pane's draw space instead of from a sized-and-offset child, so
-            // it never takes part in measurement: a pane can neither be inflated by its own backdrop
-            // nor end up with a strip of bare wallpaper inside it.
-            .drawWithContent {
-                val image = frosted?.image
-                val root = rootSize
-                if (image != null && root.width > 0 && root.height > 0) {
-                    // The blurred copy is the whole wallpaper as the background lays it out, at half
-                    // size, so drawing it over the root puts it exactly behind the pane.
-                    clipRect(left = 0f, top = 0f, right = size.width, bottom = size.height) {
-                        // Move the origin from this pane's top-left corner to the root's, which is
-                        // where the wallpaper itself is painted from.
-                        translate(left = -paneLeft, top = -paneTop) {
-                            drawImage(
-                                image = image,
-                                dstSize = root,
-                                filterQuality = FilterQuality.Low,
-                            )
+    val reduce = prefs.reducedMotion
+    val goal = finger ?: pagePosition ?: selectedIndex.coerceAtLeast(0).toFloat()
+    val position by animateFloatAsState(
+        goal, if (reduce) tween(0) else spring(if (tracking) .93f else .68f, if (tracking) 2800f else 620f),
+        label = "dockPosition",
+    )
+    val lift by animateFloatAsState(
+        if (prefs.liquid && raised && !reduce) 1f else 0f, spring(.68f, 850f), label = "dockLift",
+    )
+    val visible = tracking || selectedIndex in items.indices
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    BoxWithConstraints(
+        modifier.graphicsLayer {
+            scaleX = 1f + lift * .025f
+            scaleY = 1f + lift * .035f
+        }.pointerInput(count, rtl) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                val slot = (size.width - 8.dp.toPx()).coerceAtLeast(1f) / count
+                fun point(x: Float) = ((if (rtl) size.width - x else x) - 4.dp.toPx()) / slot
+                val start = point(down.position.x).toInt().coerceIn(items.indices)
+                val speed = VelocityTracker()
+                speed.addPosition(down.uptimeMillis, down.position)
+                down.consume()
+                touch++
+                finger = start.toFloat()
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed || event.changes.size > 1) break
+                        val delta = point(change.position.x) - point(down.position.x)
+                        val raw = start + delta
+                        val bound = raw.coerceIn(0f, count - 1f)
+                        finger = bound + (raw - bound).coerceIn(-1f, 1f) * .12f
+                        speed.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                        if (!change.pressed) {
+                            if (change.position.y in -size.height * .5f..size.height * 1.5f) {
+                                val vx = speed.calculateVelocity().x * if (rtl) -1f else 1f
+                                val coast = if (abs(delta) < .12f) 0f else (vx * .065f / slot).coerceIn(-.4f, .4f)
+                                select((bound + coast).roundToInt().coerceIn(items.indices))
+                            }
+                            break
                         }
                     }
-                } else if (wallpaper == null) {
-                    // Nothing behind the pane at all (the wallpaper switch is off). A see-through
-                    // pane would be an invisible ghost on the plain theme surface, so the pane falls
-                    // back to a material of its own and still reads as a surface. Neutral near-white
-                    // / near-black rather than surfaceContainer: the latter is a fixed
-                    // lavender-tinted M3 baseline (#F3EDF7) and reads as a muddy purple block.
-                    drawRect(color = backgroundColor)
+                } finally {
+                    finger = null
                 }
-                // With a wallpaper but no blurred copy yet, nothing is painted: the wallpaper the
-                // background is already drawing *is* the backdrop, so the pane is merely not frosted
-                // for the frame or two the blur takes to build.
-                drawContent()
-            },
+            }
+        },
     ) {
-
-        // Legibility veil over the frosted backdrop — light enough that the wallpaper still reads as
-        // texture instead of as a flat tint.
-        if (veil != Color.Transparent) {
+        val colors = MaterialTheme.colorScheme
+        val glass = prefs.liquid
+        val night = LocalNightMode.current
+        val slot = (maxWidth - 8.dp).coerceAtLeast(0.dp) / count
+        val direction = if (rtl) -1f else 1f
+        // Keep animation reads in draw/layer scopes. Both text passes share exactly the same lens.
+        val lens = {
+            val lag = (goal - position) * direction
+            val strain = if (glass && !reduce) (lag * .38f).coerceIn(-.20f, .20f) else 0f
+            DockLens(if (rtl) count - 1 - position else position, lift, strain)
+        }
+        Box(Modifier.matchParentSize().shadow(if (glass) 6.dp else 1.dp, CircleShape)
+            .background(colors.surfaceContainer, CircleShape)
+            .then(if (glass) Modifier.border(1.dp,
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = if (night) .28f else .95f),
+                    colors.outlineVariant.copy(alpha = .35f))), CircleShape) else Modifier))
+        if (visible) {
             Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(veil),
+                Modifier.padding(4.dp).width(slot).fillMaxHeight()
+                    .graphicsLayer {
+                        val frame = lens()
+                        translationX = position * size.width * direction
+                        scaleX = frame.widthScale
+                        scaleY = frame.heightScale
+                        shape = CircleShape
+                        shadowElevation = frame.lift * 7.dp.toPx()
+                    }
+                    .background(colors.primaryContainer, CircleShape)
+                    .then(if (glass) Modifier.background(
+                        Brush.linearGradient(listOf(Color.White.copy(alpha = if (night) .15f else .46f),
+                            Color.Transparent, colors.primary.copy(alpha = .10f))), CircleShape)
+                        .border(1.dp, Brush.verticalGradient(listOf(
+                            Color.White.copy(alpha = if (night) .48f else .95f),
+                            Color.Transparent, colors.primary.copy(alpha = .25f))), CircleShape)
+                    else Modifier),
             )
         }
+        // Clip the unmodified ink out of the lens, then draw a magnified, tinted copy inside it.
+        // Only the first row participates in hit testing and accessibility.
+        repeat(if (visible) 2 else 1) { pass ->
+            val inside = pass == 1
+            val tint = if (inside) colors.primary else colors.onSurfaceVariant
+            Row(Modifier.fillMaxSize().padding(horizontal = 4.dp)
+                .then(if (inside) Modifier.clearAndSetSemantics {} else Modifier)) {
+                items.forEachIndexed { i, item ->
+                    val physicalIndex = if (rtl) count - 1 - i else i
+                    val semantics = if (inside) Modifier else Modifier.semantics(mergeDescendants = true) {
+                        role = Role.Tab
+                        selected = i == selectedIndex
+                        onClick { select(i); true }
+                    }
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().then(semantics)
+                            .then(if (visible) Modifier.lensInk(physicalIndex, inside, lens) else Modifier)
+                            .graphicsLayer(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box {
+                            Icon(item.icon, null, Modifier.size(21.dp), tint)
+                            if (item.unread > 0) {
+                                androidx.compose.material3.Badge(Modifier.align(Alignment.TopEnd).offset(10.dp, (-3).dp)) {
+                                    Text(if (item.unread > 99) "99+" else item.unread.toString())
+                                }
+                            }
+                        }
+                        Text(item.label, color = tint, style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
 
-        // Reference inset shadow: `0 -10px 25px inset rgba(0, 0, 0, 0.15)`.
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.62f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = insetShadow),
-                    )
-                ),
-        )
+internal data class DockLens(val position: Float, val lift: Float, val strain: Float) {
+    val widthScale get() = 1f + .17f * lift + abs(strain)
+    val heightScale get() = 1f + .28f * lift - abs(strain) * .72f
 
-        // Specular rim: a light band along the top edge only.
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = topHighlight),
-                        0.16f to Color.Transparent,
-                    )
-                ),
-        )
-        // Hairline edge: bright on dark backdrops, gently dark on light ones.
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .border(
-                    width = 0.75.dp,
-                    // No backdrop at all counts as a light one, so the frosted fallback gets the
-                    // darker hairline instead of an invisible white one.
-                    brush = if (lightBackdrop) {
-                        Brush.linearGradient(
-                            0f to Color.Black.copy(alpha = 0.12f),
-                            0.55f to Color.Black.copy(alpha = 0.04f),
-                            1f to Color.Black.copy(alpha = 0.08f),
-                            start = Offset.Zero,
-                            end = Offset.Infinite,
-                        )
-                    } else {
-                        Brush.linearGradient(
-                            0f to Color.White.copy(alpha = if (dark) 0.30f else 0.50f),
-                            0.55f to Color.White.copy(alpha = 0.06f),
-                            1f to Color.White.copy(alpha = if (dark) 0.16f else 0.24f),
-                            start = Offset.Zero,
-                            end = Offset.Infinite,
-                        )
-                    },
-                    shape = shape,
-                ),
-        )
+    // The middle of a glyph travels with the finger. Its ends bend back towards the
+    // stationary ink at the rim, so a lens crossing a character visibly stretches it.
+    fun displacement(x: Float, center: Float, half: Float, width: Float): Float {
+        val u = ((x - center) / half).coerceIn(-1f, 1f)
+        val dome = 1f - u * u
+        val magnify = (x - width * .5f) * (.16f * lift + abs(strain) * .52f)
+        return dome * (magnify + width * (.13f * strain - .065f * u * lift))
+    }
+}
 
-        content(contentColor)
+private fun Modifier.lensInk(index: Int, inside: Boolean, frame: () -> DockLens) = drawWithContent {
+    val lens = frame()
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return@drawWithContent
+    val x = (.5f + lens.position - index) * w
+    val half = w * lens.widthScale / 2f
+    val radius = (h / 2f - 4.dp.toPx()) * lens.heightScale
+    val left = x - half
+    val right = x + half
+    if (right <= 0f || left >= w) {
+        if (!inside) drawContent()
+        return@drawWithContent
+    }
+    val path = Path().apply {
+        addRoundRect(RoundRect(left, h / 2 - radius, right, h / 2 + radius, CornerRadius(radius)))
+    }
+    if (!inside) {
+        clipPath(path, ClipOp.Difference) { this@drawWithContent.drawContent() }
+        return@drawWithContent
+    }
+    clipPath(path) {
+        if (lens.lift < .001f && abs(lens.strain) < .001f) {
+            this@drawWithContent.drawContent()
+        } else {
+            // Reuse the single recorded icon + label layer. Integer strip boundaries
+            // avoid seams and work on Android 10 without a bitmap readback or AGSL.
+            val step = (w / 26).roundToInt().coerceAtLeast(1)
+            val start = left.toInt().coerceAtLeast(0)
+            val end = kotlin.math.ceil(right).toInt().coerceAtMost(w.toInt())
+            for (a in start until end step step) {
+                val b = minOf(a + step, end)
+                val from = a - lens.displacement(a.toFloat(), x, half, w)
+                val to = b - lens.displacement(b.toFloat(), x, half, w)
+                val sx = (b - a) / (to - from)
+                clipRect(a.toFloat(), 0f, b.toFloat(), h) {
+                    translate(a - from * sx, 0f) {
+                        scale(sx, 1f + .16f * lens.lift, Offset(0f, h / 2f)) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
+                }
+            }
+        }
     }
 }

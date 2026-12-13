@@ -1,8 +1,8 @@
 package dev.tsdroid.ui.component
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -12,10 +12,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,12 +29,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,19 +54,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import dev.tsdroid.han.R
+import androidx.compose.ui.zIndex
 import dev.tsdroid.bridge.TsFileEntry
+import dev.tsdroid.han.R
 import dev.tsdroid.ui.icon.AppIcons
 import dev.tslib.Channel
 import dev.tslib.User
@@ -107,7 +101,6 @@ fun FileManagerDialog(
     onShareFile: (ShareTarget, String, Long) -> Unit,
     onDismiss: () -> Unit,
     onPreviewImage: (String) -> Unit = {},
-    wallpaper: ImageBitmap? = null,
 ) {
     // Permission flags — write operations require explicit permission bits.
     // When permissionHints == 0 (server didn't send hints), hide write buttons.
@@ -123,8 +116,6 @@ fun FileManagerDialog(
     var deleteTarget by remember { mutableStateOf<String?>(null) }
     var shareTarget by remember { mutableStateOf<Pair<String, Long>?>(null) }
 
-    // The in-place frosted row menu: which entry, where its ⋯ sits (root pixels), plus the panel's own
-    // origin and size — those turn the row's root coordinates into the overlay's.
     var menuEntry by remember { mutableStateOf<TsFileEntry?>(null) }
     var menuAnchorRight by remember { mutableFloatStateOf(0f) }
     var menuAnchorBottom by remember { mutableFloatStateOf(0f) }
@@ -178,17 +169,13 @@ fun FileManagerDialog(
         files.sortedWith(compareBy<TsFileEntry> { it.isFile }.thenBy { it.name.lowercase() })
     }
 
-    // Full-screen glass panel: this used to be an opaque `colorScheme.surface` slab. The
-    // `contentColor` comes from the wallpaper actually behind the glass, so everything below
-    // adapts through LocalContentColor instead of assuming a light backdrop.
-    LiquidGlassPanel(
+    AppPanel(
         modifier = Modifier
             .fillMaxSize()
             .onGloballyPositioned { coordinates ->
                 panelOrigin = coordinates.positionInRoot()
                 panelSize = coordinates.size
             },
-        wallpaper = wallpaper,
         shape = RoundedCornerShape(0.dp),
         elevation = 0.dp,
         contentPadding = PaddingValues(0.dp),
@@ -222,15 +209,15 @@ fun FileManagerDialog(
                             }
                         }
                         IconButton(onClick = onRefresh) {
-                            Icon(Icons.Default.Refresh, contentDescription = stringResource(R.string.refresh))
+                            Icon(AppIcons.Retry, contentDescription = stringResource(R.string.refresh))
                         }
                         if (canUpload) {
                             IconButton(onClick = { filePickerLauncher.launch("*/*") }) {
-                                Icon(Icons.Default.Upload, contentDescription = stringResource(R.string.upload))
+                                Icon(AppIcons.Upload, contentDescription = stringResource(R.string.upload))
                             }
                         }
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.close))
+                            Icon(AppIcons.Close, contentDescription = stringResource(R.string.close))
                         }
                     },
                 )
@@ -248,8 +235,6 @@ fun FileManagerDialog(
                             )
                         }
                         sortedFiles.isEmpty() -> {
-                            // No opaque backdrop any more: follow the glass instead of assuming
-                            // the light-theme `onSurfaceVariant` is readable.
                             Text(
                                 text = stringResource(R.string.no_files),
                                 modifier = Modifier.align(Alignment.Center),
@@ -281,10 +266,8 @@ fun FileManagerDialog(
             }
         }
     }
-    // (end of LiquidGlassPanel) — menus and dialogs below are still inside the function
+    // (end of AppPanel) — menus and dialogs below are still inside the function
 
-    // File row menu, drawn here rather than as a DropdownMenu: a popup is a window of its own, where
-    // there is no wallpaper behind it to frost, and it would be clipped by the list it hangs from.
     menuEntry?.let { entry ->
         Box(modifier = Modifier.fillMaxSize().zIndex(3f)) {
             Box(
@@ -296,7 +279,7 @@ fun FileManagerDialog(
                         onClick = { menuEntry = null },
                     ),
             )
-            GlassCard(
+            AppCard(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .width(176.dp)
@@ -306,14 +289,13 @@ fun FileManagerDialog(
                             y = (menuAnchorBottom - panelOrigin.y).toInt(),
                         )
                     },
-                wallpaper = wallpaper,
                 shape = RoundedCornerShape(18.dp),
                 elevation = 6.dp,
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 Column {
                     if (entry.isFile && canDownload) {
-                        GlassMenuItem(Icons.Default.Download, stringResource(R.string.download)) {
+                        GlassMenuItem(AppIcons.Download, stringResource(R.string.download)) {
                             menuEntry = null
                             onDownload(entry.name)
                         }
@@ -323,14 +305,14 @@ fun FileManagerDialog(
                         }
                     }
                     if (canRename) {
-                        GlassMenuItem(Icons.Default.DriveFileRenameOutline, stringResource(R.string.rename)) {
+                        GlassMenuItem(AppIcons.Edit, stringResource(R.string.rename)) {
                             menuEntry = null
                             renameTarget = entry.name
                         }
                     }
                     if (canDelete) {
                         GlassMenuItem(
-                            icon = Icons.Default.Delete,
+                            icon = AppIcons.Trash,
                             label = stringResource(R.string.delete_file),
                             destructive = true,
                         ) {
@@ -349,7 +331,6 @@ fun FileManagerDialog(
             title = stringResource(R.string.new_folder),
             label = stringResource(R.string.enter_folder_name),
             confirmText = stringResource(R.string.create),
-            wallpaper = wallpaper,
             onConfirm = { name ->
                 if (name.isNotBlank()) onCreateDirectory(name)
                 showNewFolderDialog = false
@@ -365,7 +346,6 @@ fun FileManagerDialog(
             label = stringResource(R.string.enter_new_name),
             initialValue = oldName,
             confirmText = stringResource(R.string.rename),
-            wallpaper = wallpaper,
             onConfirm = { newName ->
                 if (newName.isNotBlank() && newName != oldName) onRename(oldName, newName)
                 renameTarget = null
@@ -379,7 +359,6 @@ fun FileManagerDialog(
         GlassDialog(
             onDismissRequest = { deleteTarget = null },
             title = stringResource(R.string.delete_file),
-            wallpaper = wallpaper,
             body = {
                 Text(
                     text = stringResource(R.string.confirm_delete, name),
@@ -408,7 +387,6 @@ fun FileManagerDialog(
         ShareTargetDialog(
             fileName = fileName,
             users = users,
-            wallpaper = wallpaper,
             onSelect = { target ->
                 onShareFile(target, fileName, fileSize)
                 shareTarget = null
@@ -422,14 +400,12 @@ fun FileManagerDialog(
 private fun ShareTargetDialog(
     fileName: String,
     users: List<User>,
-    wallpaper: ImageBitmap?,
     onSelect: (ShareTarget) -> Unit,
     onDismiss: () -> Unit,
 ) {
     GlassDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.share_file_title, fileName),
-        wallpaper = wallpaper,
         body = {
             LazyColumn(modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(max = 360.dp)) {
                 // Channel option
@@ -442,7 +418,7 @@ private fun ShareTargetDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            Icons.Default.Folder,
+                            AppIcons.Folder,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(24.dp),
@@ -466,7 +442,7 @@ private fun ShareTargetDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            Icons.Default.Person,
+                            AppIcons.Profile,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(24.dp),
@@ -495,7 +471,6 @@ private fun FileEntryRow(
     onFolderClick: () -> Unit,
     onDownload: () -> Unit,
     onPreviewImage: () -> Unit,
-    /** Hands the ⋯ button's position (root pixels) up, where the frosted menu is drawn. */
     onOpenMenu: (right: Float, bottom: Float) -> Unit,
 ) {
     val context = LocalContext.current
@@ -513,7 +488,7 @@ private fun FileEntryRow(
     ) {
         // Icon
         val icon = when {
-            !entry.isFile -> Icons.Default.Folder
+            !entry.isFile -> AppIcons.Folder
             isImageFile(entry.name) -> Icons.Default.Image
             else -> AppIcons.File
         }
@@ -552,9 +527,6 @@ private fun FileEntryRow(
             }
         }
 
-        // Menu button — the menu itself is drawn at the root of this panel, further down: a
-        // DropdownMenu is a window of its own (nothing behind it to frost) and would be clipped by
-        // the list it belongs to.
         var anchorRight by remember { mutableFloatStateOf(0f) }
         var anchorBottom by remember { mutableFloatStateOf(0f) }
         IconButton(
@@ -566,7 +538,7 @@ private fun FileEntryRow(
             },
         ) {
             Icon(
-                Icons.Default.MoreVert,
+                AppIcons.More,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
             )
@@ -580,7 +552,6 @@ private fun InputDialog(
     label: String,
     initialValue: String = "",
     confirmText: String,
-    wallpaper: ImageBitmap? = null,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -589,7 +560,6 @@ private fun InputDialog(
     GlassDialog(
         onDismissRequest = onDismiss,
         title = title,
-        wallpaper = wallpaper,
         body = {
             OutlinedTextField(
                 value = text,
@@ -597,8 +567,6 @@ private fun InputDialog(
                 label = { Text(label) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                // Translucent, so the panel's frost shows through the field instead of the field
-                // sitting on it as an opaque slab.
                 colors = OutlinedTextFieldDefaults.colors(
                     unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.26f),
                     focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.44f),

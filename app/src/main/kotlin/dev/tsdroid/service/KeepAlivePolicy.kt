@@ -8,6 +8,20 @@ package dev.tsdroid.service
  * [KeepAliveStats].
  */
 object KeepAlivePolicy {
+    enum class Action { CANCEL, REARM, RESUME, EXHAUSTED }
+
+    /** A busy service owns its own connection. Never expire its snapshot mid-attempt. */
+    fun decide(enabled: Boolean, hasSnapshot: Boolean, busy: Boolean, attempts: Int): Action = when {
+        !enabled || !hasSnapshot -> Action.CANCEL
+        busy -> Action.REARM
+        attempts >= MAX_RESUME_ATTEMPTS -> Action.EXHAUSTED
+        else -> Action.RESUME
+    }
+
+    /** Only replace the one-shot alarm if this brings it forward, or it is already overdue. */
+    fun shouldSchedule(now: Long, existing: Long, requested: Long): Boolean =
+        existing <= now || requested < existing
+
 
     /** How often a live session writes a heartbeat to disk. */
     const val HEARTBEAT_INTERVAL_MS = 60_000L

@@ -2,14 +2,12 @@ package dev.tsdroid.ui.screen
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -56,7 +54,7 @@ private fun PreviewChatPanel() {
                 val messages = listOf(
                     "你好！欢迎来到频道" to true,
                     "大家好，这是一条测试消息" to false,
-                    "毛玻璃效果看起来不错" to true,
+                    "频道里听得清吗？" to true,
                     "背景图片也能看到" to false,
                 )
                 messages.forEach { (text, isMe) ->
@@ -123,7 +121,7 @@ private fun PreviewSettingsDialog() {
                         "显示视频链接缩略图" to false,
                         "自动加载图片" to true,
                         "启用悬浮窗" to false,
-                        "我是二刺螈" to true,
+                        "渐变背景" to true,
                         "麦克风降噪" to true,
                     ).forEach { (label, checked) ->
                         Row(

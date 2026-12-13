@@ -6,11 +6,19 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.tsdroid.data.Appearance
+import dev.tsdroid.data.SettingsStore
 import kotlin.math.roundToInt
 
 private val AppTypography = Typography(
@@ -70,9 +78,7 @@ private fun hslToColor(h: Float, s: Float, l: Float): Color {
 }
 
 fun generateColorScheme(seed: Color, isDark: Boolean): androidx.compose.material3.ColorScheme {
-    val (h, s, l) = seed.hsl()
-    val primary = seed
-    val onPrimary = if (l > 0.5f) Color.Black else Color.White
+    val (h, s) = seed.hsl()
     val primaryContainer = hslToColor(h, (s * 0.7f).coerceAtMost(1f), if (isDark) 0.3f else 0.85f)
     val onPrimaryContainer = if (isDark) hslToColor(h, 0.6f, 0.9f) else hslToColor(h, 0.8f, 0.15f)
 
@@ -170,21 +176,41 @@ fun generateColorScheme(seed: Color, isDark: Boolean): androidx.compose.material
     }
 }
 
+val LocalAppearance = staticCompositionLocalOf { Appearance() }
+val LocalNightMode = staticCompositionLocalOf { false }
+val accents = listOf(Color(0xFF1765DE), Color(0xFF7845BD), Color(0xFF007466), Color(0xFFB9365C))
+private val lightAccents = listOf(Color(0xFF87BCFF), Color(0xFFD3ACFF), Color(0xFF81E2D2), Color(0xFFFFB0C8))
+
 @Composable
 fun TsDroidTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    seedColor: Color? = null,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (seedColor != null) {
-        generateColorScheme(seedColor, darkTheme)
-    } else {
-        generateColorScheme(Color(0xFF6750A4), darkTheme)
+    val context = LocalContext.current
+    val prefs by remember(context) { SettingsStore(context).appearance }
+        .collectAsStateWithLifecycle(initialValue = Appearance())
+    val dark = when (prefs.mode) { 1 -> false; 2 -> true; else -> darkTheme }
+    val scheme = remember(dark, prefs.accent) {
+        val base = generateColorScheme(accents[prefs.accent], dark)
+        val primary = if (dark) lightAccents[prefs.accent] else accents[prefs.accent]
+        val bg = if (dark) Color(0xFF101620) else Color(0xFFF4F6FB)
+        val card = if (dark) Color(0xFF1C2533) else Color.White
+        val ink = if (dark) Color(0xFFF0F5FF) else Color(0xFF16203A)
+        base.copy(
+            primary = primary,
+            onPrimary = if (primary.luminance() > 0.18f) Color(0xFF061326) else Color.White,
+            primaryContainer = androidx.compose.ui.graphics.lerp(card, primary, if (dark) .19f else .13f),
+            onPrimaryContainer = ink,
+            background = bg, surface = bg, surfaceContainer = card,
+            onBackground = ink, onSurface = ink,
+            surfaceContainerLow = card, surfaceContainerLowest = bg,
+            surfaceContainerHigh = if (dark) Color(0xFF263346) else Color(0xFFEBF0F9),
+            surfaceContainerHighest = if (dark) Color(0xFF304059) else Color(0xFFE2EAF6),
+            onSurfaceVariant = if (dark) Color(0xFFA9BBD3) else Color(0xFF59667C),
+            outlineVariant = if (dark) Color(0xFF334257) else Color(0xFFDFE5EF),
+        )
     }
-
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = AppTypography,
-        content = content,
-    )
+    CompositionLocalProvider(LocalAppearance provides prefs, LocalNightMode provides dark) {
+        MaterialTheme(colorScheme = scheme, typography = AppTypography, content = content)
+    }
 }

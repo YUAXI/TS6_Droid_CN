@@ -52,7 +52,6 @@
     <string name="show_link_thumbnails">Miniatures des liens vidéo</string>
     <string name="auto_load_images">Charger les images automatiquement</string>
     <string name="enable_floating_window">Activer la fenêtre flottante</string>
-    <string name="anime_background">Fond animé aléatoire</string>
     <string name="noise_suppression">Réduction de bruit du micro</string>
     <string name="chat">Chat</string>
     <string name="push_to_talk">Appuyer pour parler</string>
@@ -65,17 +64,6 @@
     <string name="tab_home">Accueil</string>
     <string name="tab_settings">Paramètres</string>
     <string name="no_connection">Aucune connexion</string>
-    <string name="wallpaper_cache_size">Cache fond d\'écran : %1$s Mo (%2$d images)</string>
-    <string name="wallpaper_max_cache">Cache max : %1$d Mo</string>
-    <string name="wallpaper_view_cache">Voir le cache des fonds d\'écran</string>
-    <string name="wallpaper_cache_images">fonds d\'écran</string>
-    <string name="wallpaper_clear_cache">Vider le cache des fonds d\'écran</string>
-    <string name="wallpaper_clear_cache_confirm">Êtes-vous sûr de vouloir vider tout le cache des fonds d\'écran ? Cette action est irréversible.</string>
-    <string name="wallpaper_cache_empty">Aucun fond d\'écran en cache</string>
-    <string name="wallpaper_export">Enregistrer dans la galerie</string>
-    <string name="wallpaper_export_all">Tout enregistrer</string>
-    <string name="wallpaper_export_done">%1$d image(s) enregistrée(s) dans la galerie</string>
-    <string name="wallpaper_export_failed">Échec de l\'enregistrement dans la galerie</string>
     <string name="session_running">Session en cours</string>
     <string name="session_running_desc">La session continue en arrière-plan</string>
     <string name="back_to_session">Revenir à la session</string>
@@ -95,16 +83,6 @@
     <string name="floating_overlay_deafened">Son coupé</string>
     <string name="overlay_permission_needed">La fenêtre flottante nécessite l\'autorisation « afficher par-dessus les autres applications »</string>
     <string name="confirm">Confirmer</string>
-    <string name="custom_bg_title">Fond d\'écran personnalisé</string>
-    <string name="custom_bg_upload">Choisir dans la galerie</string>
-    <string name="custom_bg_delete">Supprimer le fond personnalisé</string>
-    <string name="custom_bg_delete_confirm">Supprimer le fond personnalisé ? Le fond en ligne sera utilisé à la place.</string>
-    <string name="custom_bg_active">Fond personnalisé défini</string>
-    <string name="custom_bg_inactive">Aucun fond personnalisé</string>
-    <string name="custom_bg_saved">Fond d\'écran enregistré</string>
-    <string name="custom_bg_load_error">Échec du chargement du fond</string>
-    <string name="crop_title">Recadrer le fond</string>
-    <string name="crop_hint">Glissez le cadre blanc pour sélectionner la zone</string>
     <string name="section_appearance">Apparence</string>
     <string name="section_audio">Audio</string>
     <!-- 身份导出/导入 -->
@@ -248,28 +226,7 @@
     <string name="mic_unavailable_short">Micro indisponible</string>
 
     <!-- Maintien en arrière-plan -->
-    <string name="keep_alive_section">Maintien en arrière-plan</string>
     <string name="keep_alive_switch">Récupérer après un arrêt par le système</string>
-    <string name="keep_alive_switch_desc">Balayer la tâche ne déconnecte plus. Si le processus est tué, une alarme relance le service et se reconnecte au même canal. Désactivé, l\'ancien comportement revient : retirer la tâche déconnecte.</string>
-    <string name="keep_alive_check_battery">Exemption d\'optimisation de batterie</string>
-    <string name="keep_alive_check_notification">Autorisation de notification</string>
-    <string name="keep_alive_check_notification_desc">Notification permanente masquée : les ROM traitent bien plus volontiers le service de premier plan comme un processus d\'arrière-plan</string>
-    <string name="keep_alive_check_exact_alarm">Alarmes exactes</string>
-    <string name="keep_alive_check_exact_alarm_desc">Le chien de garde a besoin d\'alarmes exactes pour relancer le service dans la minute suivant un arrêt</string>
-    <string name="keep_alive_check_overlay">Autorisation de superposition</string>
-    <string name="keep_alive_check_overlay_desc">La bulle flottante montre que la session est active et garde l\'application visible du système</string>
-    <string name="keep_alive_check_autostart">Démarrage auto / arrière-plan</string>
-    <string name="keep_alive_check_autostart_desc">Les ROM constructeur n\'exposent pas ce réglage : confirmez-le manuellement dans les paramètres système</string>
-    <string name="keep_alive_state_ready">Prêt</string>
-    <string name="keep_alive_state_missing">Configurer</string>
-    <string name="keep_alive_state_unknown">À vérifier</string>
-    <string name="keep_alive_stats_title">Historique</string>
-    <string name="keep_alive_stats_runtime">Ce processus tourne depuis</string>
-    <string name="keep_alive_stats_recovered">Récupérations automatiques</string>
-    <string name="keep_alive_stats_kills">Arrêts par le système</string>
-    <string name="keep_alive_stats_last_kill">Dernier arrêt par le système</string>
-    <string name="keep_alive_stats_never">Aucun</string>
-    <string name="keep_alive_stats_attempts">Nouvelle tentative de récupération (%1$d)</string>
     <string name="keep_alive_mic_pending">Session rétablie en arrière-plan — le micro revient à l\'ouverture de l\'application</string>
 
     <!-- 应用内日志查看器 -->

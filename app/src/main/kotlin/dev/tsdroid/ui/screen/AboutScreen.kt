@@ -1,11 +1,9 @@
 package dev.tsdroid.ui.screen
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -15,21 +13,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import dev.tsdroid.han.R
-import dev.tsdroid.ui.theme.generateColorScheme
+import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
-import java.net.URL
 
 private data class GitHubContributor(
     val login: String,
@@ -37,43 +31,14 @@ private data class GitHubContributor(
     val contributions: Int,
 )
 
-/**
- * About page. It is deliberately plain white paper — the wallpaper is never drawn here — so the
- * long license text stays on a neutral, high-contrast background.
- *
- * Two things follow from that white surface and are handled here rather than left to the theme:
- * the app's *light* palette is pinned (a dark system theme would otherwise paint pale text on
- * white), and the system-bar icons are switched to their dark variants (or they would vanish into
- * the white until the user leaves the page).
- */
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
-    val context = LocalContext.current
-    val view = LocalView.current
-    val activity = context as? Activity
-    val systemInDarkTheme = isSystemInDarkTheme()
-    val lightScheme = remember { generateColorScheme(Color(0xFF6750A4), isDark = false) }
-
-    DisposableEffect(view, activity) {
-        val controller = activity?.window?.let { WindowCompat.getInsetsController(it, view) }
-        controller?.isAppearanceLightStatusBars = true
-        controller?.isAppearanceLightNavigationBars = true
-        onDispose {
-            // Hand the bars back to the rest of the app, which lets them follow the system theme.
-            controller?.isAppearanceLightStatusBars = !systemInDarkTheme
-            controller?.isAppearanceLightNavigationBars = !systemInDarkTheme
-        }
-    }
-
-    MaterialTheme(colorScheme = lightScheme) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.White)
-                .navigationBarsPadding(),
-        ) {
-            AboutContent(onBack = onBack)
-        }
+    Box(
+        Modifier.fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            .navigationBarsPadding(),
+    ) {
+        AboutContent(onBack = onBack)
     }
 }
 

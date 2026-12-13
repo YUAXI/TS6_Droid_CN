@@ -13,7 +13,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -31,7 +30,6 @@ import dev.tsdroid.han.R
 @Composable
 fun ChannelPasswordDialog(
     channelName: String,
-    wallpaper: ImageBitmap? = null,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -40,7 +38,6 @@ fun ChannelPasswordDialog(
     GlassDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.channel_password_title, channelName),
-        wallpaper = wallpaper,
         body = {
             OutlinedTextField(
                 value = password,

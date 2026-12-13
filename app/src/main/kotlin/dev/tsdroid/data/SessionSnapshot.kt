@@ -3,6 +3,8 @@ package dev.tsdroid.data
 import android.content.Context
 import android.util.Log
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * What a restarted process needs to put the user back into the call.
@@ -111,21 +113,23 @@ object SessionSnapshotCodec {
  * keep the snapshot and its temporary file out of backups and device transfers.
  * Blocks on IO; call from a background dispatcher.
  */
-class SessionSnapshotStore(context: Context) {
+class SessionSnapshotStore internal constructor(directory: File) {
+    constructor(context: Context) : this(context.applicationContext.noBackupFilesDir)
 
-    private val file: File = File(context.applicationContext.noBackupFilesDir, FILE_NAME)
+    private val file = File(directory, FILE_NAME)
+    private val tmp = File(directory, "$FILE_NAME.tmp")
 
     fun exists(): Boolean = file.exists()
 
-    @Synchronized
-    fun save(snapshot: SessionSnapshot, stillActive: () -> Boolean): Boolean {
+    fun save(snapshot: SessionSnapshot, stillActive: () -> Boolean): Boolean = synchronized(lock) {
         if (!stillActive()) return false
-        val tmp = File(file.parentFile, "$FILE_NAME.tmp")
-        return try {
+        try {
             tmp.writeText(SessionSnapshotCodec.encode(snapshot), Charsets.UTF_8)
-            tmp.renameTo(file).also { written ->
-                if (!written) Log.w(TAG, "Could not store the session snapshot")
-            }
+            if (!stillActive()) return false
+            // Both paths share a directory. Never delete the previous valid snapshot
+            // before the replacement is ready, even if the process dies mid-write.
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            true
         } catch (e: Exception) {
             Log.w(TAG, "Could not store the session snapshot", e)
             false
@@ -134,7 +138,7 @@ class SessionSnapshotStore(context: Context) {
         }
     }
 
-    fun load(): SessionSnapshot? {
+    fun load(): SessionSnapshot? = synchronized(lock) {
         if (!file.exists()) return null
         val text = try {
             file.readText(Charsets.UTF_8)
@@ -148,15 +152,18 @@ class SessionSnapshotStore(context: Context) {
             Log.w(TAG, "Discarding an unreadable session snapshot")
             clear()
         }
-        return snapshot
+        snapshot
     }
 
-    @Synchronized
-    fun clear() {
-        runCatching { if (file.exists()) file.delete() }
+    fun clear() = synchronized(lock) {
+        for (item in listOf(file, tmp)) {
+            if (item.exists() && !item.delete()) Log.w(TAG, "Could not clear ${item.name}")
+        }
     }
 
     private companion object {
+        // Service, alarm receiver and activity each have their own store instance.
+        val lock = Any()
         const val TAG = "SessionSnapshot"
         const val FILE_NAME = "session_snapshot.txt"
     }

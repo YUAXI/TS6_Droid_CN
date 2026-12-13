@@ -18,6 +18,7 @@ import dev.tsdroid.bridge.nicknameWithCollisionSuffix
 import dev.tsdroid.han.R
 import dev.tsdroid.data.BookmarkStore
 import dev.tsdroid.data.ServerBookmark
+import dev.tsdroid.data.SessionSnapshotStore
 import dev.tsdroid.service.TsConnectionService
 import dev.tslib.Channel
 import dev.tslib.ChannelTree
@@ -277,7 +278,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         // A connect started from this screen owns the state until it settles: the service's client
         // still reports its previous state for a moment, and letting that through would flash the
         // "connected" affordance off in the middle of a connection attempt.
-        if (_connectionState.value == ConnectionState.CONNECTING) return
+        if (connectJob?.isActive == true && _connectionState.value == ConnectionState.CONNECTING) return
         if (state != _connectionState.value) _connectionState.value = state
     }
 
@@ -310,6 +311,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             if (lastAddr.isEmpty()) return@launch
             val list = bookmarkStore.bookmarks.first()
             val bookmark = list.find { it.address == lastAddr } ?: return@launch
+            // The interrupted call may be on a different server from the last bookmark.
+            if (TsConnectionService.instance?.isSessionBusy == true ||
+                SessionSnapshotStore(getApplication()).exists()
+            ) return@launch
             connectBookmark(bookmark, onConnected)
         }
     }

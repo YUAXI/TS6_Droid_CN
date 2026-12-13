@@ -64,17 +64,6 @@
     <string name="tab_home">Home</string>
     <string name="tab_settings">Settings</string>
     <string name="no_connection">No connections</string>
-    <string name="wallpaper_cache_size">Wallpaper cache: %1$s MB (%2$d images)</string>
-    <string name="wallpaper_max_cache">Max cache: %1$d MB</string>
-    <string name="wallpaper_view_cache">View wallpaper cache</string>
-    <string name="wallpaper_cache_images">images</string>
-    <string name="wallpaper_clear_cache">Clear wallpaper cache</string>
-    <string name="wallpaper_clear_cache_confirm">Are you sure you want to clear all wallpaper cache? This cannot be undone.</string>
-    <string name="wallpaper_cache_empty">No cached wallpapers</string>
-    <string name="wallpaper_export">Save to gallery</string>
-    <string name="wallpaper_export_all">Save all</string>
-    <string name="wallpaper_export_done">Saved %1$d image(s) to the gallery</string>
-    <string name="wallpaper_export_failed">Could not save to the gallery</string>
     <string name="session_running">Session running</string>
     <string name="session_running_desc">The session keeps running in the background</string>
     <string name="back_to_session">Return to session</string>
@@ -94,16 +83,6 @@
     <string name="floating_overlay_deafened">Sound off</string>
     <string name="overlay_permission_needed">The floating window needs the "display over other apps" permission</string>
     <string name="confirm">Confirm</string>
-    <string name="custom_bg_title">Custom Background</string>
-    <string name="custom_bg_upload">Choose from gallery</string>
-    <string name="custom_bg_delete">Delete custom background</string>
-    <string name="custom_bg_delete_confirm">Delete custom background? Online wallpaper will be used instead.</string>
-    <string name="custom_bg_active">Custom background is set</string>
-    <string name="custom_bg_inactive">No custom background</string>
-    <string name="custom_bg_saved">Background saved</string>
-    <string name="custom_bg_load_error">Failed to load background</string>
-    <string name="crop_title">Crop Background</string>
-    <string name="crop_hint">Drag the white frame to select the area</string>
     <string name="section_appearance">Appearance</string>
     <string name="section_audio">Audio</string>
     <!-- 身份导出/导入 -->
@@ -235,7 +214,6 @@
     <string name="about_repo_link">🔗 Click to visit yuaxi\'s open-source GitHub repository</string>
     <string name="about_warning_title">⚠️ Anti-Fraud (Solemn Disclaimer)</string>
     <string name="about_warning_desc">This program is a purely public-welfare, non-profit product for open-source technical exchange. It is completely FREE and completely OPEN-SOURCE! Any form of commercial peddling, packaging buyout, or bundled key-code charging is strictly prohibited. If you obtained this software through paid channels (such as second-hand bots, trading platforms, paid downloading services, etc.), you have been scammed! Please immediately initiate a refund claim for infringement on the platform, and head to the official open-source repository to report the black-market scalpers with your real name!</string>
-    <string name="anime_background">I love anime</string>
     <string name="noise_suppression">Microphone noise suppression</string>
     <string name="about_contributors_title">Contributors</string>
     <string name="about_contributions_count">%1$d contributions</string>
@@ -248,28 +226,7 @@
     <string name="mic_unavailable_short">Mic unavailable</string>
 
     <!-- Background keep-alive -->
-    <string name="keep_alive_section">Background keep-alive</string>
     <string name="keep_alive_switch">Recover after the system kills the app</string>
-    <string name="keep_alive_switch_desc">Swiping the task away no longer disconnects. If the process is killed, an alarm restarts the service and reconnects to the same channel. Turning this off restores the old behaviour: removing the task disconnects.</string>
-    <string name="keep_alive_check_battery">Battery optimization exemption</string>
-    <string name="keep_alive_check_notification">Notification permission</string>
-    <string name="keep_alive_check_notification_desc">With the ongoing notification hidden, ROMs are much more likely to treat the foreground service as a background process</string>
-    <string name="keep_alive_check_exact_alarm">Exact alarms</string>
-    <string name="keep_alive_check_exact_alarm_desc">The watchdog needs exact alarms to revive the service within a minute of a kill</string>
-    <string name="keep_alive_check_overlay">Overlay permission</string>
-    <string name="keep_alive_check_overlay_desc">The floating bubble shows the session is alive, and keeps the app visible to the system</string>
-    <string name="keep_alive_check_autostart">Auto-start / background running</string>
-    <string name="keep_alive_check_autostart_desc">Vendor ROMs do not expose this switch; confirm it manually in the system settings</string>
-    <string name="keep_alive_state_ready">Ready</string>
-    <string name="keep_alive_state_missing">Set up</string>
-    <string name="keep_alive_state_unknown">Check manually</string>
-    <string name="keep_alive_stats_title">Keep-alive record</string>
-    <string name="keep_alive_stats_runtime">This process has been running for</string>
-    <string name="keep_alive_stats_recovered">Automatic recoveries</string>
-    <string name="keep_alive_stats_kills">Times killed by the system</string>
-    <string name="keep_alive_stats_last_kill">Last killed by the system</string>
-    <string name="keep_alive_stats_never">No record</string>
-    <string name="keep_alive_stats_attempts">Retrying the recovery (attempt %1$d)</string>
     <string name="keep_alive_mic_pending">Session restored in the background — the microphone resumes when you open the app</string>
 
     <!-- 应用内日志查看器 -->
