@@ -176,6 +176,10 @@ class TsClient {
     // share the server's per-client command budget.
     private var lastClientUpdateAt = 0L
 
+
+    private val _channelsNeedingPassword = MutableStateFlow<Set<Long>>(emptySet())
+    private val _passwordRequiredFor = MutableStateFlow<Long?>(null)
+
     val isConnected: Boolean
         get() = _state.value == ConnectionState.CONNECTED
 
@@ -456,6 +460,15 @@ class TsClient {
                     scheduleFloodRetry()
                 }
             }
+            "channel_password_required" -> {
+                // The native layer matched this against the move we just asked
+                // for, so exactly the channels that really want a password end up
+                // here (an admin holding b_channel_join_ignore_password never does).
+                val channelId = (event.data["channel_id"] as? Number)?.toLong() ?: return
+                Log.i(TAG, "Channel $channelId wants a password")
+                _channelsNeedingPassword.value = _channelsNeedingPassword.value + channelId
+                _passwordRequiredFor.value = channelId
+            }
             "channel_permissions_updated" -> {
                 val channelId = (event.data["channel_id"] as? Number)?.toLong() ?: return
                 val hints = (event.data["permission_hints"] as? Number)?.toLong() ?: return
@@ -520,6 +533,10 @@ class TsClient {
         lastSentInputMuted = null
         pendingInputMuted = null
         lastClientUpdateAt = 0L
+        // Which channels need a password is a property of the server, not of the
+        // session, but re-learning costs one failed move at most.
+        _channelsNeedingPassword.value = emptySet()
+        _passwordRequiredFor.value = null
     }
 
     private fun closeClient(c: Client, reason: String) {
@@ -691,10 +708,32 @@ class TsClient {
         moveToChannel(channelId, null)
     }
 
+    /**
+     * Move to a channel, optionally carrying its password.
+     *
+     * Without a password the move is simply attempted: a client that may ignore
+     * channel passwords (admins hold `b_channel_join_ignore_password`) gets in
+     * with no prompt at all, exactly like the desktop client. If the server does
+     * refuse, the native layer reports it as `channel_password_required` for this
+     * very move — [passwordRequiredFor] then names the channel so the UI can ask
+     * for it, and the channel is remembered for the rest of the session so the
+     * next tap prompts straight away.
+     */
     fun moveToChannel(channelId: Long, password: String?) {
+        Log.i(TAG, "moveToChannel($channelId, password=${if (password == null) "none" else "***"})")
         launchNativeCommand("moveToChannel") {
             this.moveToChannel(channelId, password)
         }
+    }
+
+    /** Channels that already refused a password-less move in this session. */
+    val channelsNeedingPassword: StateFlow<Set<Long>> = _channelsNeedingPassword.asStateFlow()
+
+    /** Channel the server just refused for lack of a password; UI clears it. */
+    val passwordRequiredFor: StateFlow<Long?> = _passwordRequiredFor.asStateFlow()
+
+    fun clearPasswordRequired() {
+        _passwordRequiredFor.value = null
     }
 
     fun sendAudio(data: ByteArray, codec: Int) {
@@ -867,27 +906,21 @@ class TsClient {
         val key = "$channelId:$path"
         val deferred = CompletableDeferred<List<TsFileEntry>>()
         fileListCallbacks[key] = deferred
-        val started = withContext(nativeDispatcher) {
-            try {
+        return try {
+            val started = withContext(nativeDispatcher) {
                 val c = client ?: return@withContext false
                 c.listFiles(channelId, path)
                 true
-            } catch (e: Throwable) {
-                if (e is CancellationException) throw e
-                Log.w(TAG, "listFiles failed for $path", e)
-                false
             }
+            if (started) withTimeoutOrNull(5_000) { deferred.await() } else null
+        } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            Log.w(TAG, "listFiles failed for $path", e)
+            null
+        } finally {
+            // A cancelled request must not remove its replacement for the same path.
+            fileListCallbacks.remove(key, deferred)
         }
-        if (!started) {
-            fileListCallbacks.remove(key)
-            return null
-        }
-        return withTimeoutOrNull(5_000) {
-            try { deferred.await() } catch (e: Exception) {
-                Log.w(TAG, "listFiles await failed for $path", e)
-                null
-            }
-        }.also { fileListCallbacks.remove(key) }
     }
 
     fun deleteFile(channelId: Long, name: String) {

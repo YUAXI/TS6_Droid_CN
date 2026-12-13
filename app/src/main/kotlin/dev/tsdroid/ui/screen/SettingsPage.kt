@@ -1,4 +1,4 @@
-package dev.tsdroid.ui.screen
+﻿package dev.tsdroid.ui.screen
 
 import android.app.Activity
 import android.content.Intent
@@ -55,6 +55,7 @@ import dev.tsdroid.han.R
 import dev.tsdroid.ui.component.AnimeWallpaperState
 import dev.tsdroid.ui.component.GlassCard
 import dev.tsdroid.ui.component.GlassDialog
+import dev.tsdroid.ui.component.KeepAliveSection
 import dev.tsdroid.ui.component.SettingsCacheSizeHelper
 import dev.tsdroid.ui.component.WallpaperCacheManager
 import dev.tsdroid.ui.component.WallpaperExporter
@@ -82,6 +83,8 @@ fun SettingsPage(
     // Stays false: v2.1.5 turned the anime background off by default.
     val animeBackground by settingsStore.animeBackground.collectAsStateWithLifecycle(initialValue = false)
     val noiseSuppression by settingsStore.noiseSuppression.collectAsStateWithLifecycle(initialValue = true)
+    // Default matches the store default (enabled) so the switch does not flash off→on.
+    val keepAlive by settingsStore.keepAlive.collectAsStateWithLifecycle(initialValue = true)
     val audioGain by settingsStore.audioGain.collectAsStateWithLifecycle(initialValue = 1.0f)
     val micGain by settingsStore.micGain.collectAsStateWithLifecycle(initialValue = 1.0f)
     val micMode by settingsStore.micMode.collectAsStateWithLifecycle(initialValue = MicMode.PTT)
@@ -420,6 +423,17 @@ fun SettingsPage(
 
         Spacer(Modifier.height(12.dp))
 
+        // ── 后台保活 ──
+        // 自成一卡：这里既有开关，也有「系统为什么还是杀了它」的自检和保活记录 —— 电池白名单、
+        // 通知、精确闹钟、悬浮窗、国产 ROM 自启动这五项里任意一项缺失，前台服务都可能被清掉。
+        KeepAliveSection(
+            keepAlive = keepAlive,
+            onKeepAliveChange = { scope.launch { settingsStore.setKeepAlive(it) } },
+            wallpaper = rememberGlassBackdrop(animeBackground),
+        )
+
+        Spacer(Modifier.height(12.dp))
+
         // ── 更多 ──
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
@@ -456,16 +470,6 @@ fun SettingsPage(
 
                 // 检查更新
                 UpdateCheckRow(context, rememberGlassBackdrop(animeBackground))
-
-                // 后台运行：电池优化白名单（避免系统限制后台录音与网络）
-                BatteryOptimizationRow(context)
-
-                // 应用详情（自启动 / 后台运行，国产 ROM 专用开关）
-                SettingsClickableRow(
-                    label = stringResource(R.string.app_details_settings),
-                    subtitle = stringResource(R.string.app_details_settings_desc),
-                    onClick = { openAppDetailsSettings(context) },
-                )
 
                 // 诊断日志 — reads this process's own logcat, so it also covers
                 // the native tslib output; the viewer handles refresh itself.
@@ -606,82 +610,11 @@ private fun LanguageOptionRow(
     }
 }
 
-// ── 后台运行相关（电池优化 / 应用详情） ──
+// ── 悬浮窗权限 ──
 
 /** Whether the app may draw over other apps, i.e. whether the floating window can appear at all. */
 private fun canDrawOverlays(context: Context): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
-
-private fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-    val manager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
-    return try {
-        manager.isIgnoringBatteryOptimizations(context.packageName)
-    } catch (_: Throwable) {
-        false
-    }
-}
-
-private fun requestIgnoreBatteryOptimizations(context: Context) {
-    val direct = Intent(
-        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-        Uri.parse("package:${context.packageName}"),
-    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    val opened = try {
-        context.startActivity(direct)
-        true
-    } catch (_: Throwable) {
-        false
-    }
-    if (!opened) {
-        // Some ROMs refuse the direct dialog; fall back to the exemption list.
-        try {
-            context.startActivity(
-                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
-        } catch (_: Throwable) {
-        }
-    }
-}
-
-private fun openAppDetailsSettings(context: Context) {
-    try {
-        context.startActivity(
-            Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:${context.packageName}"),
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-    } catch (_: Throwable) {
-    }
-}
-
-@Composable
-private fun BatteryOptimizationRow(context: Context) {
-    var ignoring by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            // Re-read the exemption state when the user comes back from the system page.
-            if (event == Lifecycle.Event.ON_RESUME) {
-                ignoring = isIgnoringBatteryOptimizations(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // The state is on the subtitle; the row itself keeps the same trailing chevron as every other
-    // navigable row, instead of a second label competing with it.
-    SettingsClickableRow(
-        label = stringResource(R.string.battery_optimization),
-        subtitle = stringResource(
-            if (ignoring) R.string.battery_optimization_allowed
-            else R.string.battery_optimization_desc
-        ),
-        onClick = { requestIgnoreBatteryOptimizations(context) },
-    )
-}
 
 // ── 自定义背景区 ──
 

@@ -13,6 +13,7 @@ import android.media.AudioRecordingConfiguration
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
 import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.Looper
@@ -50,6 +51,12 @@ class AudioBridge(
         const val SAMPLE_RATE = 48000
         const val CODEC_OPUS_VOICE = 4
         const val CODEC_OPUS_MUSIC = 5
+
+        /** Creating a capture effect alone does not guarantee that it is active. */
+        internal fun ensureEffectEnabled(isEnabled: () -> Boolean, enable: () -> Unit): Boolean {
+            if (!isEnabled()) enable()
+            return isEnabled()
+        }
 
         /** Output volume multiplier while another app holds transient focus (can-duck). */
         private const val DUCK_FACTOR = 0.3f
@@ -128,8 +135,6 @@ class AudioBridge(
     private val playbackWake = java.util.concurrent.ArrayBlockingQueue<Boolean>(1)
 
     private var audioTrack: AudioTrack? = null
-    private var noiseSuppressor: NoiseSuppressor? = null
-    private var acousticEchoCanceler: AcousticEchoCanceler? = null
 
     private var audioFocusRequest: AudioFocusRequest? = null
 
@@ -396,11 +401,7 @@ class AudioBridge(
         _isLocalVoiceActive.value = false
         resetInputLevel()
         _micStatus.value = MicStatus.IDLE
-        // Focus and echo cancellation belong to the session, so they are released
-        // here rather than in the capture loop.
         abandonAudioFocus()
-        acousticEchoCanceler?.release()
-        acousticEchoCanceler = null
         vadGate.reset()
         Log.i(TAG, "Capture stopped")
     }
@@ -644,37 +645,47 @@ class AudioBridge(
             runCatching { record.release() }
             throw IllegalStateException("AudioRecord is not initialized (state=$state)")
         }
+        val handle = MicHandle(record)
         try {
+            handle.echoCanceler = enableEffect("AEC", record.audioSessionId) {
+                if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(it) else null
+            }
+            if (noiseSuppressionEnabled) {
+                handle.noiseSuppressor = enableEffect("NS", record.audioSessionId) {
+                    if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(it) else null
+                }
+            }
             record.startRecording()
+            check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                "AudioRecord did not start recording (state=${record.recordingState})"
+            }
+            return handle
         } catch (t: Throwable) {
-            runCatching { record.release() }
+            handle.close()
             throw t
         }
-        if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-            val state = record.recordingState
-            runCatching { record.release() }
-            throw IllegalStateException("AudioRecord did not start recording (state=$state)")
-        }
-        attachNoiseSuppressor(record)
-        attachEchoCanceler(record)
-        return MicHandle(record)
     }
 
-    private fun attachNoiseSuppressor(record: AudioRecord) {
-        noiseSuppressor?.release()
-        noiseSuppressor = null
-        if (noiseSuppressionEnabled && NoiseSuppressor.isAvailable()) {
-            try {
-                NoiseSuppressor.create(record.audioSessionId)?.also {
-                    noiseSuppressor = it
-                    Log.i(TAG, "NoiseSuppressor enabled (session=${record.audioSessionId})")
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to create NoiseSuppressor", e)
+    private fun enableEffect(name: String, session: Int, create: (Int) -> AudioEffect?): AudioEffect? {
+        var effect: AudioEffect? = null
+        try {
+            effect = create(session)
+            if (effect == null) {
+                Log.i(TAG, "$name unavailable (session=$session)")
+                return null
             }
-        } else {
-            Log.i(TAG, "NoiseSuppressor skipped: enabled=$noiseSuppressionEnabled, available=${NoiseSuppressor.isAvailable()}")
+            // Some devices pre-enable effects for VOICE_COMMUNICATION, others only allocate them.
+            var status = AudioEffect.SUCCESS
+            if (ensureEffectEnabled({ effect.enabled }) { status = effect.setEnabled(true) }) {
+                Log.i(TAG, "$name enabled (session=$session)")
+                return effect
+            }
+            Log.w(TAG, "$name disabled after enable request (status=$status, session=$session)")
+        } catch (e: Exception) {
+            Log.w(TAG, "Cannot enable $name (session=$session)", e)
         }
+        runCatching { effect?.release() }
+        return null
     }
 
     /** @return true when the loop must stop instead of retrying. */
@@ -741,30 +752,6 @@ class AudioBridge(
     }
 
     private enum class CaptureOutcome { STOP, RECOVER }
-
-    /**
-     * Attach echo cancellation for the session, independently of the
-     * noise-suppression toggle: without it, speaker playback bleeds into the
-     * microphone and remote users hear themselves. USAGE_VOICE_COMMUNICATION
-     * implies AEC on most devices, but that is not guaranteed everywhere, so
-     * attach the effect whenever the platform offers one.
-     */
-    private fun attachEchoCanceler(record: AudioRecord) {
-        acousticEchoCanceler?.release()
-        acousticEchoCanceler = null
-        if (AcousticEchoCanceler.isAvailable()) {
-            try {
-                AcousticEchoCanceler.create(record.audioSessionId)?.also {
-                    acousticEchoCanceler = it
-                    Log.i(TAG, "AcousticEchoCanceler enabled (session=${record.audioSessionId})")
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to create AcousticEchoCanceler", e)
-            }
-        } else {
-            Log.i(TAG, "AcousticEchoCanceler not available on this device")
-        }
-    }
 
     /**
      * Hold audio focus for the duration of a voice session: without it, incoming
@@ -859,6 +846,8 @@ class AudioBridge(
 
     /** Owns one [AudioRecord]; [close] is idempotent so either owner may call it. */
     private class MicHandle(val record: AudioRecord) {
+        var echoCanceler: AudioEffect? = null
+        var noiseSuppressor: AudioEffect? = null
         private val closed = AtomicBoolean(false)
         private val stopped = AtomicBoolean(false)
 
@@ -871,6 +860,8 @@ class AudioBridge(
         fun close() {
             requestStop()
             if (!closed.compareAndSet(false, true)) return
+            runCatching { echoCanceler?.release() }
+            runCatching { noiseSuppressor?.release() }
             runCatching { record.release() }.onFailure { Log.w(TAG, "AudioRecord.release failed", it) }
         }
     }
@@ -881,7 +872,8 @@ class AudioBridge(
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
         )
-        audioTrack = buildAudioTrack(minBuf, lowLatency = true)
+        audioTrack = runCatching { buildAudioTrack(minBuf, lowLatency = true) }
+            .onFailure { Log.w(TAG, "Low-latency voice track rejected", it) }.getOrNull()
         if (audioTrack?.state != AudioTrack.STATE_INITIALIZED) {
             // Some devices reject PERFORMANCE_MODE_LOW_LATENCY for voice-usage
             // tracks — fall back to a plain track rather than going silent
@@ -896,7 +888,7 @@ class AudioBridge(
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -1081,10 +1073,6 @@ class AudioBridge(
         audioTrack?.stop()
         audioTrack?.release()
         audioTrack = null
-        noiseSuppressor?.release()
-        noiseSuppressor = null
-        acousticEchoCanceler?.release()
-        acousticEchoCanceler = null
         encoder?.close()
         encoder = null
         // Close per-user decoders

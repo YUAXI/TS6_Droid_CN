@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App -->
     <string name="app_name">TS6 Droid</string>
@@ -246,12 +246,31 @@
     <string name="reconnect_notification">Déconnecté — reconnexion (tentative %1$d)</string>
     <string name="mic_unavailable_warning">Le micro est actuellement indisponible ; tentative de récupération automatique. Si cela persiste, vérifiez que le système autorise l\'enregistrement en arrière-plan pour cette application.</string>
     <string name="mic_unavailable_short">Micro indisponible</string>
-    <string name="battery_optimization">Exemption d\'optimisation de batterie</string>
-    <string name="battery_optimization_desc">Exempter l\'application maintient l\'enregistrement et le réseau en arrière-plan (important en mode économie d\'énergie)</string>
-    <string name="battery_optimization_allowed">Exempté</string>
-    <string name="battery_optimization_action">Régler</string>
-    <string name="app_details_settings">Autorisations et démarrage auto</string>
-    <string name="app_details_settings_desc">Sur les ROM Xiaomi/Huawei/OPPO/vivo, autorisez ici le démarrage auto, l\'exécution illimitée en arrière-plan et les fenêtres contextuelles</string>
+
+    <!-- Maintien en arrière-plan -->
+    <string name="keep_alive_section">Maintien en arrière-plan</string>
+    <string name="keep_alive_switch">Récupérer après un arrêt par le système</string>
+    <string name="keep_alive_switch_desc">Balayer la tâche ne déconnecte plus. Si le processus est tué, une alarme relance le service et se reconnecte au même canal. Désactivé, l\'ancien comportement revient : retirer la tâche déconnecte.</string>
+    <string name="keep_alive_check_battery">Exemption d\'optimisation de batterie</string>
+    <string name="keep_alive_check_notification">Autorisation de notification</string>
+    <string name="keep_alive_check_notification_desc">Notification permanente masquée : les ROM traitent bien plus volontiers le service de premier plan comme un processus d\'arrière-plan</string>
+    <string name="keep_alive_check_exact_alarm">Alarmes exactes</string>
+    <string name="keep_alive_check_exact_alarm_desc">Le chien de garde a besoin d\'alarmes exactes pour relancer le service dans la minute suivant un arrêt</string>
+    <string name="keep_alive_check_overlay">Autorisation de superposition</string>
+    <string name="keep_alive_check_overlay_desc">La bulle flottante montre que la session est active et garde l\'application visible du système</string>
+    <string name="keep_alive_check_autostart">Démarrage auto / arrière-plan</string>
+    <string name="keep_alive_check_autostart_desc">Les ROM constructeur n\'exposent pas ce réglage : confirmez-le manuellement dans les paramètres système</string>
+    <string name="keep_alive_state_ready">Prêt</string>
+    <string name="keep_alive_state_missing">Configurer</string>
+    <string name="keep_alive_state_unknown">À vérifier</string>
+    <string name="keep_alive_stats_title">Historique</string>
+    <string name="keep_alive_stats_runtime">Ce processus tourne depuis</string>
+    <string name="keep_alive_stats_recovered">Récupérations automatiques</string>
+    <string name="keep_alive_stats_kills">Arrêts par le système</string>
+    <string name="keep_alive_stats_last_kill">Dernier arrêt par le système</string>
+    <string name="keep_alive_stats_never">Aucun</string>
+    <string name="keep_alive_stats_attempts">Nouvelle tentative de récupération (%1$d)</string>
+    <string name="keep_alive_mic_pending">Session rétablie en arrière-plan — le micro revient à l\'ouverture de l\'application</string>
 
     <!-- 应用内日志查看器 -->
     <string name="diag_log_title">Journal de diagnostic</string>
@@ -309,4 +328,9 @@
     <string name="away_message_save">Enregistrer</string>
     <string name="away_marker">Absent</string>
     <string name="away_status_change">Changer le statut</string>
+    <string name="crash_copy_short">Début et fin copiés. Enregistrez le rapport complet pour tout lire.</string>
+    <string name="crash_copy_failed">Échec de la copie. Essayez de sauvegarder le rapport.</string>
+    <string name="crash_export">Tout sauver</string>
+    <string name="crash_export_failed">Échec de la sauvegarde. Le rapport reste disponible.</string>
+    <string name="floating_overlay_no_messages">Aucun nouveau message privé ou de canal</string>
 </resources>

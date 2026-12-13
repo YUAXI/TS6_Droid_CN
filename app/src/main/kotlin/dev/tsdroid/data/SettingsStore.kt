@@ -19,6 +19,7 @@ private val KEY_SHOW_LINK_THUMBNAILS = booleanPreferencesKey("show_link_thumbnai
 private val KEY_AUTO_LOAD_IMAGES = booleanPreferencesKey("auto_load_images")
 private val KEY_LANGUAGE = stringPreferencesKey("language")
 private val KEY_ENABLE_FLOATING_WINDOW = booleanPreferencesKey("enable_floating_window")
+private val KEY_KEEP_ALIVE = booleanPreferencesKey("keep_alive")
 private val KEY_ANIME_BACKGROUND = booleanPreferencesKey("anime_background")
 private val KEY_NOISE_SUPPRESSION = booleanPreferencesKey("noise_suppression")
 // Legacy key (this fork stored a plain PTT boolean before microphone modes
@@ -76,6 +77,20 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setLanguage(language: String) {
         context.settingsDataStore.edit { it[KEY_LANGUAGE] = language }
+    }
+
+    /**
+     * Keep a live session alive across a process kill.
+     *
+     * On by default, because this is a voice client: swiping the app away and having the call end is
+     * exactly the surprise the setting exists to remove. Turning it off restores the old behaviour
+     * (removing the task disconnects, nothing is ever resumed).
+     */
+    val keepAlive: Flow<Boolean> = context.settingsDataStore.data
+        .map { it[KEY_KEEP_ALIVE] ?: true }
+
+    suspend fun setKeepAlive(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_KEEP_ALIVE] = enabled }
     }
 
     suspend fun setEnableFloatingWindow(enabled: Boolean) {

@@ -1,6 +1,17 @@
 --- a/crates/tslib-core/src/client.rs
 +++ b/crates/tslib-core/src/client.rs
-@@ -105,6 +105,10 @@
+@@ -72,6 +72,10 @@
+ /// Upper bound on stream items processed per wait_events call.
+ const MAX_STREAM_BURST: usize = 16;
+ 
++/// How long a refused move may take to come back, so an old answer cannot be
++/// mistaken for the move that was just asked for.
++const MOVE_ERROR_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
++
+ pub struct Client {
+     /// The tsclientlib connection
+     connection: Option<TsConnection>,
+@@ -105,6 +109,13 @@
      /// `clientupdate client_nickname` is not echoed back to the sender, so the
      /// book keeps the old name and the member list would show it.
      self_nickname: Option<String>,
@@ -8,18 +19,22 @@
 +    /// The member list has to follow the user's choice even before the server
 +    /// answers, and TS3 does not echo our own `clientupdate` back to us.
 +    self_away: Option<(bool, Option<String>)>,
++    /// Channel of the move we last asked for (and when): an
++    /// "invalid channel password" answer is matched against it.
++    pending_move: Option<(u64, Instant)>,
      /// Pending file list request: accumulates entries until FileListFinished
      pending_file_list: Option<(u64, String, Vec<FileEntry>)>,
      /// Pending permoverview request: accumulates permission entries
-@@ -149,6 +153,7 @@
+@@ -149,6 +160,8 @@
              pending_uploads: HashMap::new(),
              self_input_muted: None,
              self_nickname: None,
 +            self_away: None,
++            pending_move: None,
              pending_file_list: None,
              pending_perm_overview: None,
              whisper_clients: Vec::new(),
-@@ -984,6 +989,31 @@
+@@ -984,6 +997,31 @@
                  }
                  None
              }
@@ -51,7 +66,37 @@
              InMessage::CommandError(ref err) => {
                  for part in err.iter() {
                      log::info!("CommandError: id={:?}, msg={}", part.id, part.message);
-@@ -1125,6 +1155,16 @@
+@@ -1001,6 +1039,29 @@
+                         }
+                     }
+                 }
++                // A move we asked for was refused. Reported as a dedicated event
++                // so the UI can ask for the channel password exactly when it is
++                // needed: a client allowed to ignore channel passwords (admins)
++                // moves in, so it never produces this error and is never asked.
++                if let Some((channel_id, at)) = self.pending_move {
++                    // `ChannelInvalidPassword` is the documented answer; servers
++                    // that only say "insufficient client permissions" for a
++                    // protected channel are covered as well, because the prompt is
++                    // the one thing that can help there.
++                    let refused = err.iter().any(|part| {
++                        part.id == TsError::ChannelInvalidPassword
++                            || part.id == TsError::PermissionsClientInsufficient
++                    });
++                    if refused {
++                        self.pending_move = None;
++                        if at.elapsed() < MOVE_ERROR_WINDOW {
++                            log::info!("Channel {} wants its password", channel_id);
++                            let event = Event::ChannelPasswordRequired { channel_id };
++                            let _ = self.event_tx.send(event.clone());
++                            return Some(event);
++                        }
++                    }
++                }
+                 // Handle permoverview failure (e.g. permission denied).
+                 // Success case is handled directly in InMessage::PermOverview.
+                 if self.pending_perm_overview.is_some() {
+@@ -1125,6 +1186,16 @@
                  user.nickname = nickname.clone();
              }
          }
@@ -68,7 +113,7 @@
          users
      }
  
-@@ -1163,6 +1203,16 @@
+@@ -1163,6 +1234,16 @@
                  user.nickname = nickname.clone();
              }
          }
@@ -85,7 +130,17 @@
          users
      }
  
-@@ -1733,6 +1783,52 @@
+@@ -1252,6 +1333,9 @@
+         cmd.send(con)
+             .map_err(|e| Error::Internal(e.to_string()))?;
+ 
++        // Remembered so an "invalid channel password" answer can be tied back to
++        // this move (and only this one).
++        self.pending_move = Some((channel_id, Instant::now()));
+         self.channel_id = Some(channel_id);
+         Ok(())
+     }
+@@ -1733,6 +1817,52 @@
  
          Ok(())
      }
@@ -138,7 +193,7 @@
  }
  
  /// Convert tsclientlib CodecType to our AudioCodec
-@@ -1990,6 +2086,18 @@
+@@ -1990,6 +2120,18 @@
      hints
  }
  
@@ -157,7 +212,7 @@
  #[cfg(test)]
  mod whisper_routing_tests {
      use super::{
-@@ -2081,3 +2189,38 @@
+@@ -2081,3 +2223,38 @@
          assert_eq!(&content[13..], &[9, 9], "audio payload is passed through");
      }
  }
@@ -196,6 +251,25 @@
 +        assert_eq!(normalize_away_message(true, Some("")), None);
 +    }
 +}
+--- a/crates/tslib-core/src/events.rs
++++ b/crates/tslib-core/src/events.rs
+@@ -129,6 +129,16 @@
+         message: String,
+     },
+ 
++    /// A move was refused because the channel wants its password.
++    ///
++    /// Only sent when the server answered a `clientmove` we just asked for with
++    /// `ChannelInvalidPassword`: clients that may ignore channel passwords
++    /// (admins) never get this event, so the UI can ask for the password exactly
++    /// when it is actually needed.
++    ChannelPasswordRequired {
++        channel_id: u64,
++    },
++
+     /// File list received for a channel directory
+     FileListReceived {
+         channel_id: u64,
 --- a/crates/tslib-jni/src/client.rs
 +++ b/crates/tslib-jni/src/client.rs
 @@ -1007,3 +1007,29 @@
@@ -228,3 +302,16 @@
 +    let handle = ptr_to_handle(ptr);
 +    to_jni_result(&mut env, handle.client.set_away(away, message.as_deref()));
 +}
+--- a/crates/tslib-jni/src/types.rs
++++ b/crates/tslib-jni/src/types.rs
+@@ -404,6 +404,10 @@
+             put_string(env, &map, "message", message);
+             "command_error"
+         }
++        Event::ChannelPasswordRequired { channel_id } => {
++            put_long(env, &map, "channel_id", *channel_id as i64);
++            "channel_password_required"
++        }
+         Event::ChannelPermissionsUpdated { channel_id, permission_hints } => {
+             put_long(env, &map, "channel_id", *channel_id as i64);
+             put_long(env, &map, "permission_hints", *permission_hints as i64);

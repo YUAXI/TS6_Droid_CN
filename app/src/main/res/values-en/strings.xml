@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App -->
     <string name="app_name">TS6 Droid</string>
@@ -246,12 +246,31 @@
     <string name="reconnect_notification">Disconnected — reconnecting (attempt %1$d)</string>
     <string name="mic_unavailable_warning">The microphone is currently unavailable; trying to recover automatically. If it stays like this, check that the system allows this app to record in the background.</string>
     <string name="mic_unavailable_short">Mic unavailable</string>
-    <string name="battery_optimization">Battery optimization exemption</string>
-    <string name="battery_optimization_desc">Exempting the app keeps recording and networking alive in the background (important in power-save modes)</string>
-    <string name="battery_optimization_allowed">Exempt</string>
-    <string name="battery_optimization_action">Set</string>
-    <string name="app_details_settings">App permissions &amp; auto-start</string>
-    <string name="app_details_settings_desc">On Xiaomi/Huawei/OPPO/vivo ROMs, allow auto-start, unrestricted background running and background pop-ups here</string>
+
+    <!-- Background keep-alive -->
+    <string name="keep_alive_section">Background keep-alive</string>
+    <string name="keep_alive_switch">Recover after the system kills the app</string>
+    <string name="keep_alive_switch_desc">Swiping the task away no longer disconnects. If the process is killed, an alarm restarts the service and reconnects to the same channel. Turning this off restores the old behaviour: removing the task disconnects.</string>
+    <string name="keep_alive_check_battery">Battery optimization exemption</string>
+    <string name="keep_alive_check_notification">Notification permission</string>
+    <string name="keep_alive_check_notification_desc">With the ongoing notification hidden, ROMs are much more likely to treat the foreground service as a background process</string>
+    <string name="keep_alive_check_exact_alarm">Exact alarms</string>
+    <string name="keep_alive_check_exact_alarm_desc">The watchdog needs exact alarms to revive the service within a minute of a kill</string>
+    <string name="keep_alive_check_overlay">Overlay permission</string>
+    <string name="keep_alive_check_overlay_desc">The floating bubble shows the session is alive, and keeps the app visible to the system</string>
+    <string name="keep_alive_check_autostart">Auto-start / background running</string>
+    <string name="keep_alive_check_autostart_desc">Vendor ROMs do not expose this switch; confirm it manually in the system settings</string>
+    <string name="keep_alive_state_ready">Ready</string>
+    <string name="keep_alive_state_missing">Set up</string>
+    <string name="keep_alive_state_unknown">Check manually</string>
+    <string name="keep_alive_stats_title">Keep-alive record</string>
+    <string name="keep_alive_stats_runtime">This process has been running for</string>
+    <string name="keep_alive_stats_recovered">Automatic recoveries</string>
+    <string name="keep_alive_stats_kills">Times killed by the system</string>
+    <string name="keep_alive_stats_last_kill">Last killed by the system</string>
+    <string name="keep_alive_stats_never">No record</string>
+    <string name="keep_alive_stats_attempts">Retrying the recovery (attempt %1$d)</string>
+    <string name="keep_alive_mic_pending">Session restored in the background — the microphone resumes when you open the app</string>
 
     <!-- 应用内日志查看器 -->
     <string name="diag_log_title">Diagnostic log</string>
@@ -309,4 +328,9 @@
     <string name="away_message_save">Save</string>
     <string name="away_marker">Away</string>
     <string name="away_status_change">Change status</string>
+    <string name="crash_copy_short">Copied the beginning and end. Save the full report for all details.</string>
+    <string name="crash_copy_failed">Copy failed. Try saving the full report.</string>
+    <string name="crash_export">Save full log</string>
+    <string name="crash_export_failed">Save failed. The original report is still available.</string>
+    <string name="floating_overlay_no_messages">No new channel or private messages</string>
 </resources>

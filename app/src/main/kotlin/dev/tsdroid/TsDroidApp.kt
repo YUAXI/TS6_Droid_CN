@@ -3,7 +3,9 @@ package dev.tsdroid
 import android.app.Application
 import android.content.Context
 import android.util.Log
+import dev.tsdroid.data.SessionSnapshotStore
 import dev.tsdroid.data.SettingsStore
+import dev.tsdroid.service.KeepAliveStats
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,7 +15,16 @@ import kotlinx.coroutines.launch
 class TsDroidApp : Application() {
 
     companion object {
-        const val CHANNEL_ID_CONNECTION = "ts_connection"
+        /**
+         * Channel of the connection notification.
+         *
+         * The `_v2` suffix is not cosmetic: a channel's importance can never be raised once it
+         * exists, and the old `IMPORTANCE_LOW` channel let some ROMs collapse the foreground
+         * notification away — after which their memory cleaners treated the process as a plain
+         * background one. The service deletes the old channel on start-up.
+         */
+        const val CHANNEL_ID_CONNECTION = "ts_connection_v2"
+        const val CHANNEL_ID_CONNECTION_LEGACY = "ts_connection"
         const val CHANNEL_ID_POKE = "ts_poke"
 
         /** Activities currently started — pokes only notify when none exist. */
@@ -65,5 +76,15 @@ class TsDroidApp : Application() {
         }
         super.onCreate()
         preloadLanguage(this)
+
+        // Keep-alive bookkeeping, off the main thread: if a session was supposed to be running when
+        // this process started, the previous one was killed by the system rather than stopped by the
+        // user — which is what the settings screen reports back to them.
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                val snapshotExists = SessionSnapshotStore(applicationContext).exists()
+                KeepAliveStats(applicationContext).beginProcess(snapshotExists = snapshotExists)
+            }.onFailure { Log.w("TsDroidApp", "Keep-alive bookkeeping failed", it) }
+        }
     }
 }

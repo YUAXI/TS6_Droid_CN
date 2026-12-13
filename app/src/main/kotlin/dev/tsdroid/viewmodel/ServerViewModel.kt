@@ -41,6 +41,7 @@ import dev.tslib.ServerInfo
 import dev.tslib.User
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -268,9 +269,14 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
 
     // Channel groups (id + name), requested the same way, for the member panel.
     private val _channelGroups = MutableStateFlow<List<dev.tslib.ChannelGroup>>(emptyList())
-
     private val _channelIcons = MutableStateFlow<Map<Long, ImageBitmap>>(emptyMap())
     val channelIcons: StateFlow<Map<Long, ImageBitmap>> = _channelIcons.asStateFlow()
+
+    // Channels whose password the server demanded, and the newest such demand.
+    // A move is attempted without a password first, so admins (who may ignore
+    // channel passwords) never see a prompt at all.
+    private val _channelsNeedingPassword = MutableStateFlow<Set<Long>>(emptySet())
+    private val _passwordRequiredFor = MutableStateFlow<Long?>(null)
 
     private val _avatars = MutableStateFlow<Map<String, ImageBitmap>>(emptyMap())
     val avatars: StateFlow<Map<String, ImageBitmap>> = _avatars.asStateFlow()
@@ -487,6 +493,16 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch {
                 // Channel groups (id + name) to name a member's channel group
                 service.tsClient.channelGroups.collect { _channelGroups.value = it }
+            }
+            viewModelScope.launch {
+                // Channels that already refused a password-less move
+                service.tsClient.channelsNeedingPassword.collect { _channelsNeedingPassword.value = it }
+            }
+            viewModelScope.launch {
+                // Newest "this channel wants its password" answer
+                service.tsClient.passwordRequiredFor.collect { id ->
+                    if (id != null) _passwordRequiredFor.value = id
+                }
             }
             viewModelScope.launch {
                 var bookmarkUpdated = false
@@ -896,14 +912,26 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Move to a channel, passing its password when the channel is protected.
+     * Move to a channel, passing its password when the user has one.
      *
-     * The server rejects a move into a password-protected channel without one
-     * (`channel_invalid_password`), which surfaces through [TsClient.commandErrors]
-     * as a toast — the prompt itself is what this overload feeds.
+     * Without a password the move is attempted as-is: clients that may ignore
+     * channel passwords (admins) simply get in, like the desktop client. When the
+     * server refuses, [passwordRequiredFor] names the channel so the UI can ask
+     * for the password exactly once.
      */
     fun moveToChannel(channelId: Long, password: String?) {
         tsClient?.moveToChannel(channelId, password)
+    }
+
+    /** Channels that already refused a password-less move in this session. */
+    val channelsNeedingPassword: StateFlow<Set<Long>> = _channelsNeedingPassword.asStateFlow()
+
+    /** Channel the server just refused for lack of a password (UI clears it). */
+    val passwordRequiredFor: StateFlow<Long?> = _passwordRequiredFor.asStateFlow()
+
+    fun clearPasswordRequired() {
+        _passwordRequiredFor.value = null
+        tsClient?.clearPasswordRequired()
     }
 
     // ── 密聊 (whisper) ──────────────────────────────────────────
@@ -1366,23 +1394,37 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private var fileRefreshJob: Job? = null
+
     fun closeFileManager() {
+        fileRefreshJob?.cancel()
+        _fileManagerLoading.value = false
         _fileManagerOpen.value = false
         _currentFilePath.value = "/"
         _fileList.value = emptyList()
     }
 
-    fun refreshFileList() {
+    fun refreshFileList(afterOperation: Boolean = false) {
+        if (!_fileManagerOpen.value) return
+        fileRefreshJob?.cancel()
+        _fileManagerLoading.value = false
         val client = tsClient ?: run { Log.w(TAG, "refreshFileList: tsClient is null"); return }
         val channelId = currentChannelId()
         if (channelId == 0L) { Log.w(TAG, "refreshFileList: channelId is 0"); return }
-        Log.d(TAG, "refreshFileList: channelId=$channelId path=${_currentFilePath.value}")
-        _fileManagerLoading.value = true
-        viewModelScope.launch {
-            val files = client.listFiles(channelId, _currentFilePath.value)
-            Log.d(TAG, "refreshFileList: got ${files?.size ?: "null"} files")
-            _fileList.value = files ?: emptyList()
-            _fileManagerLoading.value = false
+        val path = _currentFilePath.value
+        fileRefreshJob = viewModelScope.launch {
+            refreshDirectory(afterOperation) {
+                if (tsClient !== client || currentChannelId() != channelId) return@launch
+                _fileManagerLoading.value = true
+                try {
+                    val files = client.listFiles(channelId, path)
+                    if (isActive && tsClient === client && currentChannelId() == channelId) {
+                        _fileList.value = files ?: emptyList()
+                    }
+                } finally {
+                    if (isActive) _fileManagerLoading.value = false
+                }
+            }
         }
     }
 
@@ -1400,19 +1442,12 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         refreshFileList()
     }
 
-    /** Native file ops are fire-and-forget: refresh shortly after, then once
-     *  more in case the server was slow applying the change. */
-    private fun refreshFileListAfterOperation() {
-        refreshFileListAfterOperation()
-        viewModelScope.launch { delay(2000); refreshFileList() }
-    }
-
     fun deleteFileInChannel(name: String) {
         val client = tsClient ?: return
         val channelId = currentChannelId()
         val fullPath = _currentFilePath.value + name
         client.deleteFile(channelId, fullPath)
-        refreshFileListAfterOperation()
+        refreshFileList(afterOperation = true)
     }
 
     fun renameFileInChannel(oldName: String, newName: String) {
@@ -1420,7 +1455,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         val channelId = currentChannelId()
         val currentPath = _currentFilePath.value
         client.renameFile(channelId, currentPath + oldName, currentPath + newName)
-        refreshFileListAfterOperation()
+        refreshFileList(afterOperation = true)
     }
 
     fun createDirectoryInChannel(dirName: String) {
@@ -1434,7 +1469,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         } catch (e: Exception) {
             Log.e(TAG, "createDirectory failed", e)
         }
-        refreshFileListAfterOperation()
+        refreshFileList(afterOperation = true)
     }
 
     fun shareFile(targetPeerKey: String?, fileName: String, fileSize: Long) {
@@ -1550,7 +1585,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val success = client.uploadFile(channelId, path, data, overwrite = true)
             if (success) {
-                refreshFileListAfterOperation()
+                refreshFileList(afterOperation = true)
             }
         }
     }

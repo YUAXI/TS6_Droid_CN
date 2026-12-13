@@ -48,12 +48,27 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew --no-daemon testDebugUnitTest -x buildRustLibs
 
+      # A maintainer can publish the verified APK locally if the signing key is kept offline.
+      - name: Check signing configuration
+        id: signing
+        env:
+          CONFIGURED: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' && secrets.SIGNING_STORE_PASSWORD != '' && secrets.SIGNING_KEY_ALIAS != '' && secrets.SIGNING_KEY_PASSWORD != '' }}
+        run: |
+          echo "configured=$CONFIGURED" >> "$GITHUB_OUTPUT"
+          if [ "$CONFIGURED" != "true" ]; then
+            echo "::warning::Signing secrets incomplete. Tests passed, but APK signing and publication require a local release."
+          fi
+
       - name: Decode signing keystore
-        run: echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+        if: steps.signing.outputs.configured == 'true'
+        run: |
+          echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          test -s "$RUNNER_TEMP/release.keystore"
         env:
           SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
 
       - name: Build signed release APK
+        if: steps.signing.outputs.configured == 'true'
         run: ./gradlew --no-daemon assembleRelease -x buildRustLibs
         env:
           SIGNING_KEYSTORE_FILE: ${{ runner.temp }}/release.keystore
@@ -62,12 +77,14 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
 
       - name: Verify APK signature
+        if: steps.signing.outputs.configured == 'true'
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           BT="$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK"
 
       - name: Rename APK and compute SHA-256
+        if: steps.signing.outputs.configured == 'true'
         run: |
           # 资产名沿用本仓库既有约定（此前为 TS6_Droid_Han-2.1.5.apk）：
           # 去掉 tag 的 v 前缀与 -Han 后缀，得到 TS6_Droid_Han-<版本>.apk
@@ -80,6 +97,7 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Pick release notes
+        if: steps.signing.outputs.configured == 'true'
         id: notes
         run: |
           # 每个标签可以带一份手写发行说明：release-notes/<tag>.md
@@ -93,6 +111,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
+        if: steps.signing.outputs.configured == 'true'
         uses: softprops/action-gh-release@v2
         with:
           name: TS6 Droid Han v${{ env.VERSION }}
@@ -112,5 +131,5 @@ jobs:
           fail_on_unmatched_files: true
 
       - name: Remove keystore
-        if: always()
+        if: always() && steps.signing.outputs.configured == 'true'
         run: rm -f "$RUNNER_TEMP/release.keystore"

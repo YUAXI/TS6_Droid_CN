@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App -->
     <string name="app_name">TS6 Droid</string>
@@ -245,12 +245,31 @@
     <string name="reconnect_notification">连接已断开，正在重连（第 %1$d 次）</string>
     <string name="mic_unavailable_warning">麦克风当前不可用，正在尝试自动恢复。若长时间无好转，请检查系统是否限制了本应用的后台录音。</string>
     <string name="mic_unavailable_short">麦克风不可用</string>
-    <string name="battery_optimization">电池优化白名单</string>
-    <string name="battery_optimization_desc">加入白名单可避免系统在后台限制录音与网络（省电模式下尤其重要）</string>
-    <string name="battery_optimization_allowed">已允许</string>
-    <string name="battery_optimization_action">去设置</string>
-    <string name="app_details_settings">应用权限与自启动</string>
-    <string name="app_details_settings_desc">小米/华为/OPPO/vivo 等 ROM 请在此允许「自启动」「后台运行/无限制」「后台弹出界面」</string>
+
+    <!-- 后台保活 -->
+    <string name="keep_alive_section">后台保活</string>
+    <string name="keep_alive_switch">被系统回收后自动恢复</string>
+    <string name="keep_alive_switch_desc">划掉任务卡片不再断开；进程被系统杀掉后，由闹钟把服务拉回来并自动重连原频道。关闭后恢复旧行为：划掉即断开。</string>
+    <string name="keep_alive_check_battery">电池优化白名单</string>
+    <string name="keep_alive_check_notification">通知权限</string>
+    <string name="keep_alive_check_notification_desc">常驻通知被隐藏时，系统更容易把前台服务当普通后台进程回收</string>
+    <string name="keep_alive_check_exact_alarm">精确闹钟</string>
+    <string name="keep_alive_check_exact_alarm_desc">看门狗依赖精确闹钟，才能在被杀后几十秒内把服务拉回来</string>
+    <string name="keep_alive_check_overlay">悬浮窗权限</string>
+    <string name="keep_alive_check_overlay_desc">后台悬浮球说明应用仍在运行，系统也更愿意保留它</string>
+    <string name="keep_alive_check_autostart">自启动 / 后台运行</string>
+    <string name="keep_alive_check_autostart_desc">国产 ROM 的开关无法读取，需要你到系统设置里手动确认</string>
+    <string name="keep_alive_state_ready">已就绪</string>
+    <string name="keep_alive_state_missing">去设置</string>
+    <string name="keep_alive_state_unknown">请手动确认</string>
+    <string name="keep_alive_stats_title">保活记录</string>
+    <string name="keep_alive_stats_runtime">本次进程已运行</string>
+    <string name="keep_alive_stats_recovered">自动恢复次数</string>
+    <string name="keep_alive_stats_kills">累计被系统回收</string>
+    <string name="keep_alive_stats_last_kill">上次被系统回收</string>
+    <string name="keep_alive_stats_never">无记录</string>
+    <string name="keep_alive_stats_attempts">正在重试恢复（第 %1$d 次）</string>
+    <string name="keep_alive_mic_pending">已在后台恢复连接，麦克风回到应用后恢复</string>
 
     <!-- 应用内日志查看器 -->
     <string name="diag_log_title">诊断日志</string>
@@ -308,4 +327,9 @@
     <string name="away_message_save">保存</string>
     <string name="away_marker">离开</string>
     <string name="away_status_change">修改状态</string>
+    <string name="crash_copy_short">已复制日志首尾，点击“保存全文”可导出完整报告</string>
+    <string name="crash_copy_failed">复制失败，可尝试保存全文</string>
+    <string name="crash_export">保存全文</string>
+    <string name="crash_export_failed">保存失败，原报告已保留</string>
+    <string name="floating_overlay_no_messages">暂无新的频道消息或私信</string>
 </resources>

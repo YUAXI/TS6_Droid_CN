@@ -86,8 +86,7 @@ import dev.tsdroid.ui.icon.AppIcons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Which of the panel's two lists is showing. Hoisted so it survives collapsing the panel. */
-internal enum class OverlayView { Members, Channels }
+internal enum class OverlayView { Members, Channels, Chat }
 
 internal data class FloatingOverlayMember(
     val id: Int,
@@ -137,6 +136,7 @@ internal data class FloatingOverlayState(
     val reconnectAttempt: Int,
     val micUnavailable: Boolean,
     val unread: Int,
+    val messages: List<OverlayMessage>,
 )
 
 /**
@@ -189,6 +189,12 @@ internal fun FloatingOverlay(
      * while this is true and puts it back afterwards.
      */
     onKeyboardRequest: (Boolean) -> Unit,
+    /** Channels that already refused a password-less move in this session. */
+    channelsNeedingPassword: Set<Long> = emptySet(),
+    /** Channel the server just refused for lack of a password. */
+    passwordRequiredChannel: Long? = null,
+    /** Called once the prompt for [passwordRequiredChannel] is open. */
+    onPasswordPromptHandled: () -> Unit = {},
     onDisconnect: () -> Unit,
 ) {
     // The window is WRAP_CONTENT, and the system throttles overlay window resizes hard: animating the
@@ -241,6 +247,9 @@ internal fun FloatingOverlay(
                     onOpenApp = onOpenApp,
                     onMoveToChannel = onMoveToChannel,
                     onKeyboardRequest = onKeyboardRequest,
+                    channelsNeedingPassword = channelsNeedingPassword,
+                    passwordRequiredChannel = passwordRequiredChannel,
+                    onPasswordPromptHandled = onPasswordPromptHandled,
                     onDisconnect = onDisconnect,
                 )
             }
@@ -606,6 +615,9 @@ private fun ExpandedPanel(
     onOpenApp: () -> Unit,
     onMoveToChannel: (Long, String?) -> Unit,
     onKeyboardRequest: (Boolean) -> Unit,
+    channelsNeedingPassword: Set<Long>,
+    passwordRequiredChannel: Long?,
+    onPasswordPromptHandled: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
     Surface(
@@ -653,16 +665,26 @@ private fun ExpandedPanel(
                     onClick = { onViewChange(OverlayView.Channels) },
                     modifier = Modifier.weight(1f),
                 )
+                SegmentChip(
+                    text = stringResource(R.string.chat) + if (state.unread > 0) " •" else "",
+                    selected = view == OverlayView.Chat,
+                    onClick = { onViewChange(OverlayView.Chat) },
+                    modifier = Modifier.weight(1f),
+                )
             }
 
             Box(modifier = Modifier.weight(1f, fill = false)) {
                 when (view) {
                     OverlayView.Members -> MembersList(state.members)
+                    OverlayView.Chat -> MessagesList(state.messages)
                     OverlayView.Channels -> ChannelsList(
                         channels = state.channels,
                         currentChannelId = state.currentChannelId,
                         onMoveToChannel = onMoveToChannel,
                         onKeyboardRequest = onKeyboardRequest,
+                        channelsNeedingPassword = channelsNeedingPassword,
+                        passwordRequiredChannel = passwordRequiredChannel,
+                        onPasswordPromptHandled = onPasswordPromptHandled,
                     )
                 }
             }
@@ -847,6 +869,29 @@ private fun SegmentChip(
 }
 
 @Composable
+private fun MessagesList(messages: List<OverlayMessage>) {
+    if (messages.isEmpty()) {
+        EmptyHint(stringResource(R.string.floating_overlay_no_messages))
+        return
+    }
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = ListMaxHeight)) {
+        items(messages) { message ->
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) {
+                val target = stringResource(if (message.privateChat) R.string.tab_private else R.string.tab_channel)
+                Text(
+                    text = "$target · ${message.sender}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(message.text, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+@Composable
 private fun MembersList(members: List<FloatingOverlayMember>) {
     if (members.isEmpty()) {
         EmptyHint(stringResource(R.string.floating_overlay_alone))
@@ -936,6 +981,9 @@ private fun ChannelsList(
     currentChannelId: Long,
     onMoveToChannel: (Long, String?) -> Unit,
     onKeyboardRequest: (Boolean) -> Unit,
+    channelsNeedingPassword: Set<Long>,
+    passwordRequiredChannel: Long?,
+    onPasswordPromptHandled: () -> Unit,
 ) {
     if (channels.isEmpty()) {
         EmptyHint(stringResource(R.string.floating_overlay_no_channels))
@@ -947,6 +995,18 @@ private fun ChannelsList(
     var passwordChannel by remember { mutableStateOf<FloatingOverlayChannel?>(null) }
     var password by remember { mutableStateOf("") }
     val passwordFocus = remember { FocusRequester() }
+
+    // The service asked for a password (a password-less move was refused): open
+    // the inline field for that channel. Clients allowed to ignore channel
+    // passwords never trigger this — they simply move.
+    LaunchedEffect(passwordRequiredChannel) {
+        val channelId = passwordRequiredChannel ?: return@LaunchedEffect
+        channels.find { it.id == channelId }?.let {
+            passwordChannel = it
+            password = ""
+        }
+        onPasswordPromptHandled()
+    }
 
     // The overlay window is not focusable by default and cannot receive the IME
     // at all. Ask the service to make it focusable while the prompt is open,
@@ -1027,7 +1087,12 @@ private fun ChannelsList(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(enabled = !current) {
-                        if (channel.hasPassword) {
+                        // Just move. A client that may ignore the channel password
+                        // (admin) walks straight in; for everybody else the server
+                        // refuses and the service reports it, which opens the inline
+                        // prompt below. A channel that asked once asks at once next
+                        // time, without another failed move.
+                        if (channel.id in channelsNeedingPassword) {
                             passwordChannel = channel
                             password = ""
                         } else {

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.*
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
@@ -69,6 +70,8 @@ import dev.tsdroid.bridge.AudioBridge
 import dev.tsdroid.bridge.AvatarCache
 import dev.tsdroid.bridge.TsClient
 import dev.tsdroid.data.BookmarkStore
+import dev.tsdroid.data.SessionSnapshot
+import dev.tsdroid.data.SessionSnapshotStore
 import dev.tsdroid.data.SettingsStore
 import dev.tslib.ConnectionState
 import dev.tslib.Identity
@@ -90,9 +93,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 /**
@@ -118,6 +123,16 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         private const val NOTIFICATION_ID = 1
         private const val ACTION_DISCONNECT = "com.flammedemon.ts6droid.DISCONNECT"
         private const val ACTION_TOGGLE_MUTE = "com.flammedemon.ts6droid.TOGGLE_MUTE"
+
+        /**
+         * Start the service in order to rebuild the session stored by [SessionSnapshotStore].
+         *
+         * Sent by [ConnectionWatchdogReceiver] after a kill and by [BootReceiver] after a reboot; it
+         * is also what a sticky restart from the system arrives as. Nothing happens without a
+         * snapshot, which is what keeps a normal app start from dialling a server on its own.
+         */
+        const val ACTION_RESUME = "dev.tsdroid.action.RESUME"
+
         private const val SPEAKER_DELAY_MS = 500L
 
         /** One "someone is whispering to you" toast per burst, at most this often. */
@@ -157,6 +172,26 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
 
         var instance: TsConnectionService? = null
             private set
+
+        /**
+         * Asks the service to rebuild the session from disk. Safe to call when the app is in the
+         * background — but the platform may still refuse a foreground start, so the caller is told
+         * whether the attempt was even made.
+         */
+        fun requestResume(context: Context): Boolean {
+            return try {
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, TsConnectionService::class.java).setAction(ACTION_RESUME),
+                )
+                true
+            } catch (t: Throwable) {
+                // Android 12+ throws when the background start is not exempt; the alarm chain will
+                // simply try again, so this is a warning and not a failure of the session.
+                Log.w(TAG, "Could not start the service to resume the session", t)
+                false
+            }
+        }
     }
 
     /**
@@ -215,7 +250,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
     /** The user's "启用悬浮窗" setting, mirrored here so the service can act on changes. */
     private var overlayEnabled = false
     /** Messages that arrived while the app was away, shown as a badge on the bubble. */
-    private var overlayUnread by mutableStateOf(0)
+    private var overlayChat by mutableStateOf(OverlayChat())
     private var isOverlayExpanded by mutableStateOf(false)
     private var overlayList by mutableStateOf(OverlayView.Members)
     /**
@@ -248,6 +283,23 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
     @Volatile private var isStopping = false
     @Volatile private var restartRequestedWhileStopping = false
     private var wakeLock: PowerManager.WakeLock? = null
+
+    // ── Keep-alive (being killed by the system and coming back) ───────────────
+    /** The user's "后台保活" setting; mirror keeps the shortcuts below allocation-free. */
+    @Volatile private var keepAliveEnabled = true
+    /** Session credentials on disk, so a process that was killed can be rebuilt. */
+    private lateinit var sessionStore: SessionSnapshotStore
+    private lateinit var keepAliveStats: KeepAliveStats
+    /** The in-flight background resurrection, if any. */
+    private var resumeJob: Job? = null
+    /**
+     * True while this service is running a session nobody asked for in this process: the microphone
+     * foreground-service type may have been refused, and audio capture has to be retried once the
+     * user is back in the app.
+     */
+    @Volatile private var resumedInBackground = false
+    /** Types the current foreground notification was posted with; 0 before the first start. */
+    @Volatile private var foregroundTypes = 0
 
     // ── Automatic reconnection ────────────────────────────────────────────────
     private data class SessionParams(
@@ -284,6 +336,8 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         isStopping = false
         restartRequestedWhileStopping = false
         instance = this
+        sessionStore = SessionSnapshotStore(applicationContext)
+        keepAliveStats = KeepAliveStats(applicationContext)
         Log.d(TAG, "Foreground Service Created")
         // Created here rather than in Application.onCreate: this service is the only thing that posts
         // on the channel, and creating it on every app start was a binder round trip on the way to the
@@ -375,6 +429,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         tsClient.state.onEach { state ->
             overlayConnected = state == dev.tslib.ConnectionState.CONNECTED
             if (state == dev.tslib.ConnectionState.CONNECTED) {
+                onSessionReady()
             }
             updateOverlayChannelName()
             updateNotification()
@@ -391,13 +446,13 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             updateOverlayChannelName()
         }.launchIn(serviceScope)
 
-        // Messages that arrive while the app is away become a badge on the bubble; the count is
-        // cleared the moment the app comes back to the front.
-        tsClient.events.onEach { event ->
-            if (event.type != "text_message") return@onEach
-            val senderId = (event.data["sender_id"] as? Number)?.toInt()
-            if (senderId != null && senderId == tsClient.clientId) return@onEach
-            overlayUnread += 1
+        // Subscribe once for the life of the service. Resubscribing on each show would
+        // replay messages from before the app went into the background.
+        tsClient.chatEvents.onEach { event ->
+            if (appInForeground || overlayView == null) return@onEach
+            overlayChat = overlayChat.receive(
+                event, tsClient.clientId, isOverlayExpanded && overlayList == OverlayView.Chat,
+            )
         }.launchIn(serviceScope)
 
         // The setting can change while a session runs, and it changes what the window does.
@@ -486,16 +541,192 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
 
         startMicWatchdog()
         startConnectionWatchdog()
+        startKeepAliveHeartbeat()
 
         // Keep the auto-reconnect preference cached (see maybeStartAutoReconnect).
         BookmarkStore(this).autoReconnect
             .onEach { autoReconnectEnabled = it }
             .launchIn(serviceScope)
 
+        // Same for the keep-alive switch: the shortcuts that decide whether a session may outlive the
+        // task card must not suspend, and they run from onTaskRemoved / onStartCommand.
+        SettingsStore(this).keepAlive
+            .onEach { enabled ->
+                keepAliveEnabled = enabled
+                if (!enabled) {
+                    KeepAliveScheduler.cancel(applicationContext)
+                    sessionStore.clear()
+                } else if (tsClient.isConnected) {
+                    onSessionReady()
+                }
+            }
+            .launchIn(serviceScope)
+
         // Surface microphone trouble in the notification while the app is in the background.
         audioBridge.micStatus
             .onEach { if (tsClient.isConnected || _reconnect.value.active) updateNotification() }
             .launchIn(serviceScope)
+    }
+
+    /**
+     * Once a minute, tell the future that this process is still alive.
+     *
+     * The heartbeat is what distinguishes "the user disconnected" from "the ROM killed us": a stale
+     * one at the next process start means nobody shut anything down. The same tick refreshes the
+     * session snapshot (so the channel is current) and re-arms the watchdog, which makes the chain
+     * self-healing after any single missed alarm.
+     */
+    private fun startKeepAliveHeartbeat() {
+        serviceScope.launch {
+            while (isActive) {
+                delay(KeepAlivePolicy.HEARTBEAT_INTERVAL_MS)
+                if (tsClient.isConnected) onSessionReady()
+            }
+        }
+    }
+
+    /**
+     * A session has just come up — either the user connected or a resurrection succeeded.
+     *
+     * Records it on disk and arms the watchdog. Called from the state collector, so it also covers
+     * the connection an automatic reconnect re-establishes.
+     */
+    private fun onSessionReady() {
+        if (!keepAliveEnabled || isStopping) return
+        val params = sessionParams ?: return
+        val now = System.currentTimeMillis()
+        keepAliveStats.recordHeartbeat(now)
+        keepAliveStats.resetResumeAttempts()
+        val snapshot = SessionSnapshot(
+            address = params.address,
+            nickname = params.nickname,
+            password = params.password,
+            channelId = currentChannelId(),
+            savedAtMillis = now,
+        )
+        serviceScope.launch(Dispatchers.IO) {
+            // Check inside the same lock as clear(): a queued heartbeat must never
+            // put the password back after a disconnect or opt-out.
+            sessionStore.save(snapshot) {
+                keepAliveEnabled && !isStopping && sessionParams === params && tsClient.isConnected
+            }
+        }
+        KeepAliveScheduler.schedule(applicationContext, KeepAlivePolicy.HEARTBEAT_INTERVAL_MS)
+    }
+
+    /** True while this process is doing something with the session that a watchdog must not touch. */
+    val isSessionBusy: Boolean
+        get() = isStopping ||
+            tsClient.isConnected ||
+            resumeJob?.isActive == true ||
+            reconnectJob?.isActive == true
+
+    /**
+     * Rebuilds the session recorded by [SessionSnapshotStore].
+     *
+     * Runs after a process kill (the watchdog alarm) or a reboot (the boot receiver). Two attempts
+     * are made here; if both fail the service leaves the retry to the next alarm instead of
+     * spinning, which keeps a phone that is simply offline from burning its battery.
+     */
+    private fun startResume() {
+        if (isStopping) {
+            // The user is disconnecting (or the service is on its way out): this instance must not
+            // dial anything. The snapshot the resume read is the retry's input, so the next alarm
+            // picks the session up in a fresh process — no need to keep this one alive.
+            Log.i(TAG, "Resume requested while the service is stopping; leaving it to the next alarm")
+            return
+        }
+        if (tsClient.isConnected || resumeJob?.isActive == true || reconnectJob?.isActive == true) {
+            Log.d(TAG, "Resume requested while a session is already running; ignoring")
+            return
+        }
+        val snapshot = sessionStore.load()
+        if (snapshot == null) {
+            Log.i(TAG, "Resume requested without a stored session; nothing to do")
+            finishResumeWithoutSession()
+            return
+        }
+
+        // Nobody asked for this session from a visible screen: it was rebuilt by an alarm. The
+        // floating bubble has to be allowed to appear again (a fresh service cannot know that the
+        // activity it was created for is gone), and the microphone service type may be refused.
+        resumedInBackground = true
+        appInForeground = false
+        Log.i(TAG, "Resuming the previous session in the background")
+        _reconnect.value = ReconnectStatus(active = true, attempt = 1)
+        updateNotification()
+
+        resumeJob = serviceScope.launch {
+            // A sticky restart may arrive before the preference collector has run.
+            val allowed = runCatching { SettingsStore(this@TsConnectionService).keepAlive.first() }
+                .getOrDefault(false)
+            if (!isActive) return@launch
+            if (!allowed || !keepAliveEnabled) {
+                finishResumeWithoutSession()
+                return@launch
+            }
+            val identity = withContext(Dispatchers.IO) {
+                runCatching { Identity.load(File(filesDir, "identity.ini").absolutePath) }
+                    .getOrElse { error ->
+                        Log.e(TAG, "Cannot resume: the stored identity could not be loaded", error)
+                        null
+                    }
+            }
+            if (identity == null) {
+                finishResumeWithoutSession()
+                return@launch
+            }
+
+            var failure: Throwable? = null
+            for (attempt in 1..KeepAlivePolicy.ATTEMPTS_PER_WAKE) {
+                if (isStopping) break
+                failure = connectInternal(
+                    address = snapshot.address,
+                    identity = identity,
+                    nickname = snapshot.nickname,
+                    password = snapshot.password,
+                    isReconnect = true,
+                )
+                if (failure == null) break
+                Log.w(TAG, "Resume attempt $attempt failed: ${failure.message}")
+                if (attempt < KeepAlivePolicy.ATTEMPTS_PER_WAKE) {
+                    delay(KeepAlivePolicy.ATTEMPT_GAP_MS)
+                }
+            }
+
+            if (failure == null) {
+                // Deliberately kept open: an automatic reconnect borrows this handle again.
+                sessionParams = SessionParams(
+                    snapshot.address,
+                    identity,
+                    snapshot.nickname,
+                    snapshot.password,
+                )
+                keepAliveStats.recordResurrection()
+                // The state collector also reports this, but it may have fired while the identity was
+                // still being loaded (sessionParams was null then), so record it explicitly too.
+                onSessionReady()
+                _reconnect.value = ReconnectStatus()
+                restoreChannelAfterReconnect(snapshot.channelId)
+                updateNotification()
+            } else {
+                runCatching { identity.close() }
+                _reconnect.value = ReconnectStatus()
+                finishResumeWithoutSession()
+            }
+        }
+    }
+
+    /**
+     * Nothing to show and nothing connected: leave the foreground and let the next alarm try again.
+     *
+     * The snapshot is *not* cleared here — it is the retry's input.
+     */
+    private fun finishResumeWithoutSession() {
+        _reconnect.value = ReconnectStatus()
+        updateNotification()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (latestStartId != 0) stopSelf(latestStartId) else stopSelf()
     }
 
     /**
@@ -520,6 +751,9 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         if (reconnectJob?.isActive == true) return
         if (!autoReconnectEnabled) {
             Log.i(TAG, "Connection lost; automatic reconnection is disabled in settings")
+            sessionParams = null
+            sessionStore.clear()
+            KeepAliveScheduler.cancel(applicationContext)
             return
         }
         Log.i(TAG, "Connection lost; scheduling automatic reconnection to ${params.address}")
@@ -670,7 +904,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                     Log.w(TAG, "Push-to-talk hold outlived its release; closing the microphone")
                     stopOverlayTalk()
                 }
-                if (!audioBridge.isCapturing.value) {
+                if (!audioBridge.isCapturing.value && microphoneAllowed()) {
                     Log.w(TAG, "Capture is not running while connected; restarting it")
                     audioBridge.startCapture(noiseSuppressionSetting())
                 }
@@ -724,17 +958,32 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+
+        // A null intent is the system restarting a sticky service whose process was killed. That is
+        // not an error to shrug off any more: it is exactly the case the session snapshot exists for.
         if (intent == null) {
-            Log.d(TAG, "Ignoring sticky restart without an explicit intent")
+            latestStartId = startId
+            if (!startServiceForeground()) {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            if (keepAliveEnabled && sessionStore.exists()) {
+                Log.i(TAG, "Sticky restart after a kill; rebuilding the stored session")
+                startResume()
+                return START_STICKY
+            }
+            Log.d(TAG, "Sticky restart without a stored session; stopping")
             stopSelf(startId)
             return START_NOT_STICKY
         }
 
         latestStartId = startId
-        startServiceForeground()
+        val foreground = startServiceForeground()
 
         if (isStopping) {
-            if (intent.action != ACTION_DISCONNECT) {
+            // A resume is not worth reopening for: the session snapshot survives the stop, and the
+            // watchdog's next alarm starts a clean service for it. Only a real (re)connect is.
+            if (intent.action != ACTION_DISCONNECT && intent.action != ACTION_RESUME) {
                 Log.d(TAG, "Start requested while service is stopping; will reopen after disconnect completes")
                 restartRequestedWhileStopping = true
             }
@@ -744,8 +993,8 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         if (instance == null) {
             instance = this
         }
-        
-        when (intent?.action) {
+
+        when (intent.action) {
             ACTION_DISCONNECT -> {
                 disconnect()
             }
@@ -753,8 +1002,22 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                 audioBridge.toggleMute()
                 updateNotification()
             }
+            ACTION_RESUME -> {
+                if (!foreground) {
+                    // The platform refused to let this process be a foreground service, so there is
+                    // no point dialling: the alarm will try again later.
+                    Log.w(TAG, "Cannot resume without a foreground service; leaving it to the alarm")
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
+                startResume()
+            }
         }
-        return START_NOT_STICKY
+
+        // Sticky whenever the keep-alive is on: the system asking us back is free recovery, and the
+        // null-intent path above decides whether there is anything to rebuild. With the feature off,
+        // a killed service stays dead, exactly like before.
+        return if (keepAliveEnabled) START_STICKY else START_NOT_STICKY
     }
 
     /**
@@ -767,12 +1030,69 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         return null
     }
 
-    private fun startServiceForeground() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, buildNotification(), foregroundServiceType())
-        } else {
-            startForeground(NOTIFICATION_ID, buildNotification())
+    /**
+     * Posts the foreground notification, downgrading the service type if the platform insists.
+     *
+     * Two refusals are expected on a session that was rebuilt without a visible activity:
+     *
+     *  - Android 14 does not let a foreground service started in the background hold `microphone`;
+     *  - Android 15 refuses `mediaPlayback` for a service started from `BOOT_COMPLETED`.
+     *
+     * Both degrade to a narrower type instead of failing: receiving audio, staying in the channel and
+     * reconnecting are worth far more than the microphone type is, and the type is widened again by
+     * [onReturnedToForeground] once the user is back on screen. Returns whether the service is
+     * foreground now.
+     */
+    private fun startServiceForeground(): Boolean {
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return try {
+                startForeground(NOTIFICATION_ID, notification)
+                foregroundTypes = 0
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "Could not start the foreground service", t)
+                false
+            }
         }
+
+        val full = foregroundServiceType()
+        for (candidate in foregroundTypeCandidates(full)) {
+            try {
+                startForeground(NOTIFICATION_ID, notification, candidate)
+                foregroundTypes = candidate
+                if (candidate != full) {
+                    Log.i(TAG, "Foreground service started with reduced type=$candidate")
+                }
+                return true
+            } catch (t: Throwable) {
+                // Deliberately broad: a refused start throws SecurityException on 14 and
+                // ForegroundServiceStartNotAllowedException on 12+, and neither is recoverable from
+                // the inside.
+                Log.w(TAG, "Foreground start refused with type=$candidate", t)
+            }
+        }
+        return false
+    }
+
+    /**
+     * The type sets to try, widest first.
+     *
+     * `specialUse` is the one type no platform restriction applies to, which is why it is the last
+     * resort rather than the first: the narrower the declaration, the less the system is told about
+     * what the process is doing, and the more likely a ROM's cleaner is to help it along.
+     */
+    private fun foregroundTypeCandidates(full: Int): List<Int> {
+        val candidates = mutableListOf(full)
+        val withoutMicrophone = full and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE.inv()
+        if (withoutMicrophone != full) candidates += withoutMicrophone
+        val specialUse = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val minimal = withoutMicrophone and ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK.inv()
+            if (minimal != withoutMicrophone && minimal != 0) candidates += minimal
+            if (specialUse != 0 && candidates.none { it == specialUse }) candidates += specialUse
+        }
+        return candidates.distinct().filter { it != 0 }
     }
 
     private fun foregroundServiceType(): Int {
@@ -812,10 +1132,16 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
 
         val serverName = tsClient.serverInfo.value?.name ?: getString(R.string.connecting)
         val reconnect = _reconnect.value
+        val micStatus = audioBridge.micStatus.value
         val statusText = when {
             reconnect.active ->
                 getString(R.string.reconnect_notification, maxOf(reconnect.attempt, 1))
-            audioBridge.micStatus.value == AudioBridge.MicStatus.UNAVAILABLE ->
+            // A session rebuilt in the background cannot always hold the microphone (see
+            // startServiceForeground): say so instead of showing "microphone unavailable", which
+            // reads like a broken device.
+            resumedInBackground && micStatus != AudioBridge.MicStatus.RUNNING ->
+                getString(R.string.keep_alive_mic_pending)
+            micStatus == AudioBridge.MicStatus.UNAVAILABLE ->
                 getString(R.string.mic_unavailable_short)
             else -> serverName
         }
@@ -827,6 +1153,14 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setContentIntent(contentIntent)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            // Bypass the notification channel's "no interruptions" throttling: a foreground
+            // notification that the ROM hides is one the ROM feels free to kill around.
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, muteLabel, muteIntent)
             .addAction(0, getString(R.string.disconnect), disconnectIntent)
             .build()
@@ -836,16 +1170,42 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
      * The notification channel this service's foreground notification is posted on.
      *
      * `createNotificationChannel` is idempotent, so this costs nothing after the first start.
+     *
+     * The channel is `IMPORTANCE_DEFAULT` and silent: a channel's importance cannot be raised once
+     * it exists, and the old `IMPORTANCE_LOW` one let some ROMs collapse the notification into
+     * nothing — an invisible foreground service is treated as a background process by every "memory
+     * cleaner" out there. The old channel is deleted so the list does not show two entries.
      */
     private fun createNotificationChannel() {
+        val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             TsDroidApp.CHANNEL_ID_CONNECTION,
             getString(R.string.channel_connection),
-            NotificationManager.IMPORTANCE_LOW,
+            NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
             description = getString(R.string.channel_connection_desc)
+            setShowBadge(false)
+            // Silent: the notification is a status line, not an event.
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
-        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        manager.createNotificationChannel(channel)
+        runCatching { manager.deleteNotificationChannel(TsDroidApp.CHANNEL_ID_CONNECTION_LEGACY) }
+    }
+
+    /**
+     * Whether this process may capture from the microphone right now.
+     *
+     * Two reasons it may not: the user is in the app with a foreground service that was never given
+     * the microphone type (only possible on an old platform), or a background resurrection could not
+     * hold the type at all. Either way, opening the record would produce a silent call, so capture is
+     * deferred until [onReturnedToForeground] widens the type again.
+     */
+    private fun microphoneAllowed(): Boolean {
+        if (appInForeground) return true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return true
+        return (foregroundTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0
     }
 
     fun hasActiveConnection(address: String? = null): Boolean {
@@ -859,16 +1219,26 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             return IllegalStateException("Connection service is still stopping. Please try again.")
         }
 
-        // A manual connection supersedes any pending automatic retry.
+        // A manual connection supersedes any pending automatic retry, and the session it replaces is
+        // no longer something the watchdog should bring back. Both are cleared before dialling, so a
+        // connect that fails cannot leave a stale snapshot pointing at a server the user left.
         reconnectJob?.cancel()
         reconnectJob = null
+        resumeJob?.cancel()
+        resumeJob = null
         _reconnect.value = ReconnectStatus()
         sessionParams = null
+        KeepAliveScheduler.cancel(applicationContext)
+        withContext(Dispatchers.IO) { sessionStore.clear() }
+        resumedInBackground = false
 
         isIntentionalDisconnect = false
         val failure = connectInternal(address, identity, nickname, password, isReconnect = false)
         if (failure == null) {
             sessionParams = SessionParams(address, identity, nickname, password)
+            // The state collector usually beats us here and calls this itself, but `connect` can emit
+            // CONNECTED while `sessionParams` is still null — the snapshot has to be written now.
+            onSessionReady()
         }
         return failure
     }
@@ -883,7 +1253,15 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         return try {
             tsClient.connect(address, identity, nickname, password)
             acquireWakeLock()
-            audioBridge.startCapture(noiseSuppressionSetting())
+            if (microphoneAllowed()) {
+                audioBridge.startCapture(noiseSuppressionSetting())
+            } else {
+                // Deliberately not started, rather than started and refused: on Android 14 a
+                // foreground service that was rebuilt in the background has no microphone access,
+                // and a record that opens into silence looks like a working call to everyone but the
+                // people listening. Capture starts in onReturnedToForeground instead.
+                Log.i(TAG, "Skipping capture: the background session has no microphone access")
+            }
             // Sync initial mute state with server. Forced: a fresh connection
             // starts unmuted server-side even when our local state did not change.
             if (audioBridge.isMuted.value) {
@@ -965,8 +1343,18 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         isStopping = true
         reconnectJob?.cancel()
         reconnectJob = null
+        resumeJob?.cancel()
+        resumeJob = null
         _reconnect.value = ReconnectStatus()
         sessionParams = null
+        // The user ended the session: nothing may bring it back, and the watchdog's silence from now
+        // on must not be reported as a kill.
+        KeepAliveScheduler.cancel(applicationContext)
+        // Blocking on purpose: the service is about to be destroyed, and a coroutine that never gets
+        // to run would leave a snapshot behind for the watchdog to resurrect a call the user ended.
+        sessionStore.clear()
+        keepAliveStats.recordCleanShutdown()
+        resumedInBackground = false
         if (instance == this) {
             instance = null
         }
@@ -987,6 +1375,12 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
 
     override fun onDestroy() {
         unregisterNetworkCallback()
+        if (instance === this) {
+            instance = null
+        }
+        // Every loop in this service is a `while (true)` on the service scope; without cancelling it
+        // they kept running against a destroyed service (and a released native client).
+        serviceScope.cancel()
         super.onDestroy()
     }
 
@@ -1018,9 +1412,28 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         }
     }
 
+    /**
+     * Removing the app from the recents screen (or a ROM's "clear all" doing it for the user) must
+     * not end a call.
+     *
+     * It used to: this callback disconnected and stopped the service, which is why a TeamSpeak
+     * session could not survive the one gesture every Chinese ROM's memory cleaner is bound to. The
+     * session now stays up, and — because some cleaners kill the process a moment after this
+     * callback — a short-delay watchdog alarm is armed at the same time. If the process survives it,
+     * the alarm is a no-op at worst.
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        Log.d(TAG, "Task removed; disconnecting foreground TS session")
-        disconnectAndStop()
+        // A session that is merely reconnecting is still the user's session: removing the task must
+        // not be the thing that finally ends it.
+        val sessionInProgress = !isStopping &&
+            (tsClient.isConnected || reconnectJob?.isActive == true || resumeJob?.isActive == true)
+        if (keepAliveEnabled && sessionInProgress) {
+            Log.i(TAG, "Task removed; keeping the session alive and arming the watchdog")
+            KeepAliveScheduler.schedule(applicationContext, KeepAlivePolicy.TASK_REMOVED_DELAY_MS)
+        } else {
+            Log.d(TAG, "Task removed; disconnecting foreground TS session")
+            disconnectAndStop()
+        }
         super.onTaskRemoved(rootIntent)
     }
 
@@ -1038,9 +1451,31 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
     fun setAppInForeground(foreground: Boolean) {
         if (appInForeground == foreground) return
         appInForeground = foreground
-        // The badge counts what arrived while the user was away.
-        if (foreground) overlayUnread = 0
+        if (foreground) {
+            onReturnedToForeground()
+        }
         updateOverlayVisibility()
+    }
+
+    /**
+     * The user is back on screen: take the chance to restore what a background start could not.
+     *
+     * A session resumed from the background may have been posted without the microphone service type
+     * (see [startServiceForeground]), and the capture loop may have been refused by the platform. The
+     * user being visible is exactly the moment both become allowed again, so the full type is
+     * re-declared and the microphone restarted immediately instead of waiting for the watchdog.
+     */
+    private fun onReturnedToForeground() {
+        if (!tsClient.isConnected) return
+        resumedInBackground = false
+        val full = foregroundServiceType()
+        if (foregroundTypes != full) {
+            startServiceForeground()
+        }
+        if (!audioBridge.isCapturing.value) {
+            serviceScope.launch { audioBridge.startCapture(noiseSuppressionSetting()) }
+        }
+        updateNotification()
     }
 
     private fun updateOverlayVisibility() {
@@ -1102,6 +1537,10 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                 val isOutputMuted by audioBridge.isOutputMuted.collectAsStateWithLifecycle()
                 val reconnect by _reconnect.collectAsStateWithLifecycle()
                 val micStatus by audioBridge.micStatus.collectAsStateWithLifecycle()
+                // Which channels demand a password, and the newest such demand:
+                // the window tries a plain move first, so admins walk in.
+                val passwordChannels by tsClient.channelsNeedingPassword.collectAsStateWithLifecycle()
+                val passwordRequired by tsClient.passwordRequiredFor.collectAsStateWithLifecycle()
                 // Not read here on purpose: the level meter reads it in its draw lambda, so a
                 // moving needle does not recompose the member list behind it.
                 val inputLevel = audioBridge.inputLevel.collectAsStateWithLifecycle()
@@ -1125,7 +1564,10 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                             inputLevel = inputLevel,
                             expanded = isOverlayExpanded,
                             view = overlayList,
-                            onViewChange = { overlayList = it },
+                            onViewChange = {
+                                overlayList = it
+                                if (it == OverlayView.Chat) overlayChat = overlayChat.copy(unread = 0)
+                            },
                             onToggleExpand = { toggleOverlayExpanded() },
                             onDrag = { dx, dy -> moveOverlayBy(dx, dy) },
                             onDragEnd = { snapOverlayToEdge() },
@@ -1145,11 +1587,12 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                             onWhisperTalkStop = { stopOverlayWhisperTalk() },
                             onOpenApp = { openAppFromOverlay() },
                             onMoveToChannel = { channelId, password ->
-                                serviceScope.launch {
-                                    runCatching { tsClient.moveToChannel(channelId, password) }
-                                }
+                                tsClient.moveToChannel(channelId, password)
                             },
                             onKeyboardRequest = { visible -> setOverlayKeyboardVisible(visible) },
+                            channelsNeedingPassword = passwordChannels,
+                            passwordRequiredChannel = passwordRequired,
+                            onPasswordPromptHandled = { tsClient.clearPasswordRequired() },
                             onDisconnect = { disconnect() },
                         )
                     }
@@ -1271,7 +1714,8 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             reconnecting = reconnecting,
             reconnectAttempt = reconnectAttempt,
             micUnavailable = micUnavailable,
-            unread = overlayUnread,
+            unread = overlayChat.unread,
+            messages = overlayChat.messages,
         )
     }
 
@@ -1363,6 +1807,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             view.postDelayed({ overlayAnchorPending = false }, REVEAL_ANIMATION_MS + 150L)
         }
         isOverlayExpanded = !isOverlayExpanded
+        if (!isOverlayExpanded && overlayList == OverlayView.Chat) overlayList = OverlayView.Members
     }
 
     private fun applyOverlayToggleAnchor() {
@@ -1480,6 +1925,8 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             }
         }
         overlayView = null
+        overlayChat = OverlayChat()
+        if (overlayList == OverlayView.Chat) overlayList = OverlayView.Members
         overlayLayoutParams = null
         overlayWidth = 0
         overlayHeight = 0

@@ -132,6 +132,10 @@ fun ServerScreen(
 ) {
     val channels by viewModel.channels.collectAsStateWithLifecycle()
     val users by viewModel.users.collectAsStateWithLifecycle()
+    // Channels that refused a password-less move (so the prompt can be shown at
+    // once next time), and the newest such demand from the server.
+    val channelsNeedingPassword by viewModel.channelsNeedingPassword.collectAsStateWithLifecycle()
+    val passwordRequiredFor by viewModel.passwordRequiredFor.collectAsStateWithLifecycle()
     val channelIcons by viewModel.channelIcons.collectAsStateWithLifecycle()
     val userAvatars by viewModel.avatars.collectAsStateWithLifecycle()
     val serverInfo by viewModel.serverInfo.collectAsStateWithLifecycle()
@@ -558,11 +562,14 @@ fun ServerScreen(
                 channels = channels,
                 users = users,
                 onChannelClick = { channelId ->
-                    // A protected channel needs its password before the server
-                    // will accept the move; asking here keeps the tap from ending
-                    // in a bare server error.
+                    // Just move. A client that may ignore channel passwords
+                    // (admins) walks straight in, like the desktop client; for
+                    // everybody else the server refuses and the native layer
+                    // reports that refusal as an event, which opens the prompt
+                    // below. A channel that asked for a password once asks at
+                    // once on the next tap, without another failed move.
                     val channel = channels.find { it.id == channelId }
-                    if (channel?.hasPassword == true) {
+                    if (channel != null && channelId in channelsNeedingPassword) {
                         channelPasswordTarget = channel
                     } else {
                         viewModel.moveToChannel(channelId)
@@ -761,8 +768,14 @@ fun ServerScreen(
         )
     }
 
-    // Password prompt for a protected channel: without it the tap only produced
-    // a server error and the client stayed where it was.
+    // Password prompt, opened when the native layer reports that the server
+    // refused our move into a protected channel. Unconditional clients (admins)
+    // never produce that event, so they are never asked.
+    LaunchedEffect(passwordRequiredFor) {
+        val channelId = passwordRequiredFor ?: return@LaunchedEffect
+        channels.find { it.id == channelId }?.let { channelPasswordTarget = it }
+        viewModel.clearPasswordRequired()
+    }
     channelPasswordTarget?.let { channel ->
         ChannelPasswordDialog(
             channelName = channel.name,

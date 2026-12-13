@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -18,6 +19,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 后台保活：开机后把上次的会话接回来（SnapshotStore + BootReceiver），
+         以及精确闹钟看门狗（进程被 ROM 杀掉后由 AlarmManager 唤醒服务） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:name="dev.tsdroid.TsDroidApp"
@@ -41,9 +46,34 @@
 
         <service
             android:name="dev.tsdroid.service.TsConnectionService"
+            android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback|specialUse"
-            android:exported="false">
+            android:stopWithTask="false"
+            tools:targetApi="34">
+            <!-- Android 14+ 要求声明特殊用途子类型，否则 specialUse 类型不被认可 -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="voice_chat_session: live microphone, playback and server connection" />
         </service>
+
+        <!-- 后台保活看门狗：由 AlarmManager 唤醒，进程被杀后重新拉服务并重连 -->
+        <receiver
+            android:name="dev.tsdroid.service.ConnectionWatchdogReceiver"
+            android:exported="false" />
+
+        <!-- 开机 / 应用更新后恢复上次会话 -->
+        <receiver
+            android:name="dev.tsdroid.service.BootReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter android:priority="1000">
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <!-- 部分国产 ROM 用这条代替 BOOT_COMPLETED -->
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"
