@@ -8,44 +8,17 @@
 
 ---
 
-## 旧版界面演示
+## 软件演示
 
-以下截图来自旧版，当前开发版使用主题色和可选的渐变背景。
+以下为 v2.1.10-Han 的 Android 模拟器截图，使用示例服务器、成员和聊天记录。点击图片可查看原图。
 
-<div align="center">
-<table>
-  <tr>
-    <td align="center"><a href="img/screenshow1.jpg"><img src="img/screenshow1.jpg" width="240" alt="主页：关闭动漫背景"/></a></td>
-    <td align="center"><a href="img/screenshow2.jpg"><img src="img/screenshow2.jpg" width="240" alt="主页：开启动漫背景"/></a></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><sub>主页（关闭 / 开启动漫背景）</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><a href="img/screenshow3.jpg"><img src="img/screenshow3.jpg" width="240" alt="设置页：关闭动漫背景"/></a></td>
-    <td align="center"><a href="img/screenshow4.jpg"><img src="img/screenshow4.jpg" width="240" alt="设置页：开启动漫背景"/></a></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><sub>设置（关闭 / 开启动漫背景）</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><a href="img/screenshow5.jpg"><img src="img/screenshow5.jpg" width="240" alt="服务器页：关闭动漫背景"/></a></td>
-    <td align="center"><a href="img/screenshow6.jpg"><img src="img/screenshow6.jpg" width="240" alt="服务器页：开启动漫背景"/></a></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><sub>服务器（关闭 / 开启动漫背景）</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><a href="img/screenshow7.jpg"><img src="img/screenshow7.jpg" width="240" alt="悬浮窗：展开面板"/></a></td>
-    <td align="center"><a href="img/screenshow8.jpg"><img src="img/screenshow8.jpg" width="240" alt="悬浮窗：收起气泡"/></a></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><sub>悬浮窗（展开 / 收起）</sub></td>
-  </tr>
-</table>
-</div>
+| 收藏服务器 | 手动连接 | 语音频道 | 频道群聊 |
+| :---: | :---: | :---: | :---: |
+| [![收藏服务器](img/v2.1.10/favorites.png)](img/v2.1.10/favorites.png) | [![手动连接](img/v2.1.10/connect.png)](img/v2.1.10/connect.png) | [![语音频道](img/v2.1.10/channels.png)](img/v2.1.10/channels.png) | [![频道群聊](img/v2.1.10/chat.png)](img/v2.1.10/chat.png) |
 
-<sub>每行两张为同一界面的左右对照；点击任意一张可查看原始大图。</sub>
+| 外观与动效 | 设置首页 | 音频设置 | 悬浮窗预览 |
+| :---: | :---: | :---: | :---: |
+| [![外观与动效](img/v2.1.10/appearance.png)](img/v2.1.10/appearance.png) | [![设置首页](img/v2.1.10/settings.png)](img/v2.1.10/settings.png) | [![音频设置](img/v2.1.10/audio.png)](img/v2.1.10/audio.png) | [![悬浮窗预览](img/v2.1.10/overlay.png)](img/v2.1.10/overlay.png) |
 
 ---
 
