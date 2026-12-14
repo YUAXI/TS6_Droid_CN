@@ -9,6 +9,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.tsdroid.bridge.MicMode
 import dev.tsdroid.bridge.VadGate
+import dev.tsdroid.service.KeepAliveScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -128,9 +132,15 @@ class SettingsStore(private val context: Context) {
      */
     val keepAlive: Flow<Boolean> = context.settingsDataStore.data
         .map { it[KEY_KEEP_ALIVE] ?: true }
+        .distinctUntilChanged()
 
     suspend fun setKeepAlive(enabled: Boolean) {
         context.settingsDataStore.edit { it[KEY_KEEP_ALIVE] = enabled }
+        // There may be no service collecting preferences between recovery attempts.
+        if (!enabled) withContext(NonCancellable + Dispatchers.IO) {
+            SessionSnapshotStore(context).clear()
+            KeepAliveScheduler.cancel(context)
+        }
     }
 
     suspend fun setEnableFloatingWindow(enabled: Boolean) {
