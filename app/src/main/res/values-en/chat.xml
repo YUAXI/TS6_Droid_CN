@@ -1,0 +1,17 @@
+<resources>
+    <string name="chat_today">Today</string>
+    <string name="chat_background">Chat background</string>
+    <string name="pattern_breeze">Breeze</string>
+    <string name="pattern_cosmos">Cosmos</string>
+    <string name="pattern_ocean">Ocean</string>
+    <string name="pattern_forest">Forest</string>
+    <string name="pattern_cafe">Café</string>
+    <string name="pattern_plain">No doodles</string>
+    <string name="chat_quote">Quote</string>
+    <string name="chat_emoji">Emoji</string>
+    <string name="chat_copy_link">Copy link</string>
+    <string name="received_previews">Auto-preview received web links</string>
+    <string name="preview_privacy">Sent pages are previewed automatically. Previews and images contact the linked sites directly.</string>
+    <string name="preview_show">Show page summary</string>
+    <string name="preview_retry">Could not load · Retry</string>
+</resources>

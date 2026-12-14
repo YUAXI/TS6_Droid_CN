@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 object AppIcons {
     private fun outline(name: String, path: String) = icon("AppIcons.$name", strokes = listOf(path))
 
+    val ReturnHome by lazy { outline("ReturnHome", "M2 10.5 11 3a1.6 1.6 0 0 1 2 0l9 7.5 M5 9v10a2 2 0 0 0 2 2h3v-7h4v7h3a2 2 0 0 0 2-2V9") }
     val Headset by lazy { outline("Headset", "M3 14v-2a9 9 0 0 1 18 0v2 M3 13h3v7H5a2 2 0 0 1-2-2z M21 13h-3v7h1a2 2 0 0 0 2-2z M9 13v3 M12 10v9 M15 12v5") }
     val Add by lazy { outline("Add", "M5 12h14 M12 5v14") }
     val GroupChat by lazy { outline("GroupChat", "M6 4h9a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H9l-5 4v-4a2 2 0 0 1-2-2V8a4 4 0 0 1 4-4Z M21 10v7a2 2 0 0 1-2 2h-1v3l-5-3h-2 M7 9.5h6") }

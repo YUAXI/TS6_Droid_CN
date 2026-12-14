@@ -9,6 +9,8 @@ navigationCompose = "2.8.5"
 datastore = "1.1.1"
 coroutines = "1.9.0"
 coil = "2.7.0"
+okhttp = "4.12.0"
+jsoup = "1.21.2"
 junit = "4.13.2"
 # Pinned: 0.34+ calls BasicText-CL7eQgs (a compose-foundation 1.8 signature) and
 # crashes with NoSuchMethodError on our compose BOM 2024.12.01 (foundation 1.7.6)
@@ -35,6 +37,8 @@ androidx-navigation-compose = { group = "androidx.navigation", name = "navigatio
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 mikepenz-markdown-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-m3", version.ref = "mikepenzMarkdown" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 

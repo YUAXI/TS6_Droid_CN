@@ -17,14 +17,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,7 +82,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -110,6 +107,8 @@ import dev.tsdroid.ui.component.LiquidGlassNavBar
 import dev.tsdroid.ui.component.LiquidGlassNavItem
 import dev.tsdroid.ui.component.AppPanel
 import dev.tsdroid.ui.icon.AppIcons
+import dev.tsdroid.ui.component.ServerEmblem
+import dev.tsdroid.ui.component.ServerEmblemPicker
 import dev.tsdroid.ui.theme.LocalAppearance
 import dev.tsdroid.viewmodel.ConnectionViewModel
 import dev.tslib.ConnectionState
@@ -146,6 +145,7 @@ fun ConnectionScreen(
     val reduced = LocalAppearance.current.reducedMotion
     BackHandler(enabled = section != null) { section = null }
 
+    var choosingEmblem by remember { mutableStateOf<Int?>(null) }
     var menuIndex by remember { mutableStateOf<Int?>(null) }
     var menuAnchorRight by remember { mutableFloatStateOf(0f) }
     var menuAnchorBottom by remember { mutableFloatStateOf(0f) }
@@ -164,7 +164,6 @@ fun ConnectionScreen(
     // The two tabs are pages: swipe left/right to switch them, and the floating bar follows. Tapping
     // the bar animates the pager, swiping the pager moves the selection — both directions, one state.
     val pagerState = rememberPagerState(pageCount = { 2 })
-    val pagerDragging by pagerState.interactionSource.collectIsDraggedAsState()
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect { selectedTab = it }
     }
@@ -251,7 +250,7 @@ fun ConnectionScreen(
                     LiquidGlassNavItem(AppIcons.Settings, stringResource(R.string.tab_settings)),
                 ),
                 selectedIndex = selectedTab,
-                pagePosition = if (pagerDragging) pagerState.currentPage + pagerState.currentPageOffsetFraction else null,
+                pager = pagerState,
                 onSelect = { index ->
                     selectedTab = index
                     scope.launch { if (reduced) pagerState.scrollToPage(index) else pagerState.animateScrollToPage(index) }
@@ -327,7 +326,7 @@ fun ConnectionScreen(
                                 Column(Modifier.fillMaxWidth().padding(22.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    Icon(AppIcons.Server, null, Modifier.size(38.dp), tint = MaterialTheme.colorScheme.primary)
+                                    ServerEmblem("TS6", modifier = Modifier.size(50.dp))
                                     Text(stringResource(R.string.no_connection), style = MaterialTheme.typography.bodyMedium)
                                     Button(onClick = { showBottomSheet = true }) {
                                         Text(stringResource(R.string.add_server))
@@ -348,25 +347,8 @@ fun ConnectionScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         val icon = if (bookmark.iconId != 0L) bookmarkIcons[bookmark.iconId] else null
-                                        if (icon != null) {
-                                            Image(
-                                                bitmap = icon,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(32.dp),
-                                                contentScale = ContentScale.Fit,
-                                            )
-                                        } else {
-                                            Box(
-                                                Modifier.size(40.dp).background(
-                                                    MaterialTheme.colorScheme.primaryContainer,
-                                                    RoundedCornerShape(14.dp),
-                                                ),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(AppIcons.Server, null, Modifier.size(22.dp),
-                                                    tint = MaterialTheme.colorScheme.primary)
-                                            }
-                                        }
+                                        ServerEmblem(bookmark.address, bookmark.emblem, icon,
+                                            Modifier.size(44.dp).clickable { choosingEmblem = index })
                                         Spacer(Modifier.width(12.dp))
                                         // Deliberately no address line: the home list is the screen users
                                         // screenshot most, and a server's address is exactly what should not
@@ -468,6 +450,15 @@ fun ConnectionScreen(
                 )
             }
 
+            choosingEmblem?.let { index ->
+                bookmarks.getOrNull(index)?.let { bookmark ->
+                    ServerEmblemPicker(bookmark.emblem, onDismiss = { choosingEmblem = null }) { choice ->
+                        viewModel.setEmblem(index, bookmark.address, choice)
+                        choosingEmblem = null
+                    }
+                }
+            }
+
             menuIndex?.let { index ->
                 Box(modifier = Modifier.fillMaxSize().zIndex(3f)) {
                     Box(
@@ -500,6 +491,10 @@ fun ConnectionScreen(
                         // two children stacked on top of each other, which painted the labels over
                         // one another.
                         Column {
+                            GlassMenuItem(AppIcons.Palette, stringResource(R.string.server_emblem)) {
+                                menuIndex = null
+                                choosingEmblem = index
+                            }
                             GlassMenuItem(AppIcons.Edit, stringResource(R.string.edit)) {
                                 menuIndex = null
                                 // The list can have changed under the menu; never index into it blindly.

@@ -40,4 +40,11 @@ object PrivateConversations {
      */
     fun keyFor(uid: String?, clientId: Int): String =
         uid?.takeIf { it.isNotBlank() } ?: "$CLID_PREFIX$clientId"
+
+    /** One row per peer, retaining offline history without merging it into the selected chat. */
+    internal fun pickerKeys(
+        online: Set<String>,
+        history: Set<String>,
+        unread: Map<String, Int>,
+    ): List<String> = (online + history).sortedByDescending { unread.getOrDefault(it, 0) }
 }

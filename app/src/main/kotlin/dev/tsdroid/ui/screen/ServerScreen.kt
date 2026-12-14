@@ -6,17 +6,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,34 +29,22 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -70,7 +60,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -88,8 +77,10 @@ import dev.tsdroid.ui.component.ChannelPasswordDialog
 import dev.tsdroid.ui.component.ChannelTree
 import dev.tsdroid.ui.component.ChatView
 import dev.tsdroid.ui.component.FileManagerDialog
-import dev.tsdroid.ui.component.AppCard
-import dev.tsdroid.ui.component.AppPanel
+import dev.tsdroid.ui.component.ChatWallpaper
+import dev.tsdroid.ui.component.ChatPatternPicker
+import dev.tsdroid.ui.component.ChatComposer
+import dev.tsdroid.data.SettingsStore
 import dev.tsdroid.ui.component.NicknameDialog
 import dev.tsdroid.ui.component.ServerInfoSheet
 import dev.tsdroid.ui.component.SessionDock
@@ -157,7 +148,16 @@ fun ServerScreen(
 
     var chatOpen by remember { mutableStateOf(openChat) }
     val reduced = LocalAppearance.current.reducedMotion
-    var chatTab by remember { mutableIntStateOf(0) }
+    val chatPager = rememberPagerState { 2 }
+    val chatTab = chatPager.settledPage
+    val chatScope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    fun selectChat(tab: Int) {
+        if (!chatOpen || reduced) chatPager.requestScrollToPage(tab)
+        else chatScope.launch { chatPager.animateScrollToPage(tab, animationSpec = tween(260)) }
+        chatOpen = true
+    }
+    LaunchedEffect(chatTab) { focus.clearFocus() }
     var pickingPeer by remember { mutableStateOf(false) }
     val drafts = remember { mutableStateMapOf<String, String>() }
     // Conversations are identified by the peer's permanent uid, not by the session
@@ -166,12 +166,17 @@ fun ServerScreen(
     var pmTargetUid by remember { mutableStateOf<String?>(null) }
     var showServerInfo by remember { mutableStateOf(false) }
 
-    // Resolve pmTarget User from users list
-    val pmTarget = pmTargetUid?.let { uid -> users.find { PrivateConversations.keyFor(it.uid, it.id) == uid } }
+    val onlinePeers = remember(users, viewModel.myClientId) {
+        users.filter { it.id != viewModel.myClientId }.associateBy { PrivateConversations.keyFor(it.uid, it.id) }
+    }
+    val pmTarget = pmTargetUid?.let { onlinePeers[it] }
     val roomId = users.find { it.id == viewModel.myClientId }?.channelId
     val roomName = channels.find { it.id == roomId }?.name ?: stringResource(R.string.tab_channel)
-    val draftKey = if (chatTab == 0) "room:$roomId" else "peer:$pmTargetUid"
-    val messageText = drafts[draftKey].orEmpty()
+    val myUid = users.firstOrNull { it.id == viewModel.myClientId }?.uid
+    val avatarBusy by viewModel.avatarBusy.collectAsStateWithLifecycle()
+    val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && !myUid.isNullOrEmpty()) viewModel.changeAvatar(uri, myUid)
+    }
 
     // 密聊 target list lives in the manager singleton; reading its Compose state
     // here is what repaints the indicators when a target is added or dropped.
@@ -189,25 +194,12 @@ fun ServerScreen(
     var awaySheetOpen by remember { mutableStateOf(false) }
 
 
-    // Build PM conversation list (uid → display name) from the message map + users list
     val context = LocalContext.current
-    val pmConversationUsers: List<Pair<String, String>> = remember(privateMessages, users, pmTargetUid) {
-        (listOfNotNull(pmTargetUid) + privateMessages.keys).distinct().map { peerKey ->
-            val name = users.find { PrivateConversations.keyFor(it.uid, it.id) == peerKey }?.nickname
-                ?: privateMessages[peerKey]?.lastOrNull { !it.isMe }?.sender
-                // A conversation that never resolved to a uid (the peer was not in
-                // the user list yet) keeps the old generic label.
-                ?: if (PrivateConversations.isLegacy(peerKey)) {
-                    context.getString(
-                        R.string.user_fallback,
-                        PrivateConversations.clientIdOf(peerKey) ?: 0,
-                    )
-                } else {
-                    peerKey
-                }
-            peerKey to name
-        }
-    }
+    fun peerName(key: String): String =
+        onlinePeers[key]?.nickname
+            ?: privateMessages[key]?.lastOrNull { !it.isMe }?.sender
+            ?: PrivateConversations.clientIdOf(key)?.let { context.getString(R.string.user_fallback, it) }
+            ?: key
 
     val totalUnreadPrivate = unreadPrivate.values.sum()
 
@@ -272,21 +264,41 @@ fun ServerScreen(
         }
     }
     BackHandler(enabled = chatOpen || fileManagerOpen) { back() }
+    val prefs = LocalAppearance.current
+    val settings = remember(context) { SettingsStore(context) }
+    val receivedPreviews by settings.receivedPreviews.collectAsStateWithLifecycle(initialValue = false)
+    val editScope = rememberCoroutineScope()
+    var choosePattern by remember { mutableStateOf(false) }
+    val speakers = users.filter { it.channelId == roomId && it.isTalking }.joinToString { it.nickname }
     val serverName = serverInfo?.name ?: stringResource(R.string.server)
     Box(modifier = Modifier.fillMaxSize()) {
         AppBackground()
+        AnimatedVisibility(chatOpen, enter = fadeIn(tween(if (reduced) 0 else 190)),
+            exit = fadeOut(tween(if (reduced) 0 else 165))) {
+            ChatWallpaper(prefs.chatPattern, Modifier.fillMaxSize().graphicsLayer())
+        }
         Scaffold(
-            modifier = Modifier.imePadding(),
+            modifier = Modifier.fillMaxSize(),
             containerColor = Color.Transparent,
             topBar = {
                 Column {
                     SessionHeader(
+                        chat = chatOpen,
+                        peerAvatar = if (chatTab == 1) pmTargetUid?.let { userAvatars[it] } else null,
+                        onWallpaper = { choosePattern = true },
                         title = when {
                             fileManagerOpen -> stringResource(R.string.file_manager)
+                            chatOpen && chatTab == 1 -> pmTargetUid?.let(::peerName) ?: stringResource(R.string.tab_private)
                             chatOpen -> roomName
                             else -> serverName
                         },
-                        subtitle = if (chatOpen) serverName else roomName,
+                        subtitle = when {
+                            !chatOpen -> roomName
+                            chatTab == 1 && pmTargetUid != null && pmTarget == null -> stringResource(R.string.whisper_target_offline)
+                            chatTab == 1 -> roomName
+                            speakers.isNotEmpty() -> stringResource(R.string.state_live) + " · " + speakers
+                            else -> serverName
+                        },
                         inPanel = chatOpen || fileManagerOpen,
                         status = awayStatus,
                         outputMuted = isOutputMuted,
@@ -324,10 +336,10 @@ fun ServerScreen(
                 SessionDock(
                     channel = roomName,
                     selectedTab = if (chatOpen) chatTab else -1,
+                    pager = if (chatOpen) chatPager else null,
                     onTab = { tab ->
                         if (fileManagerOpen) viewModel.closeFileManager()
-                        chatTab = tab
-                        chatOpen = true
+                        selectChat(tab)
                     },
                     channelUnread = unreadChannel,
                     privateUnread = totalUnreadPrivate,
@@ -455,46 +467,47 @@ fun ServerScreen(
                     }
                 }
 
-                // Dispose the hidden composer after the transition so it cannot keep IME focus.
-                val chatProgress by animateFloatAsState(
-                    targetValue = if (chatOpen) 0f else 1f,
-                    animationSpec = tween(if (reduced) 0 else 210),
-                    label = "chat",
-                )
-                if (chatOpen || chatProgress < 1f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clipToBounds()
-                            .graphicsLayer { translationY = size.height * chatProgress },
-                    ) {
+                // Each page owns its scroll position, draft and reply. Read receipts use settledPage.
+                AnimatedVisibility(
+                    visible = chatOpen,
+                    enter = fadeIn(tween(if (reduced) 0 else 160)) +
+                        slideInVertically(tween(if (reduced) 0 else 245)) { it / 7 },
+                    exit = fadeOut(tween(if (reduced) 0 else 125)) +
+                        slideOutVertically(tween(if (reduced) 0 else 180)) { it / 8 },
+                ) {
+                    HorizontalPager(state = chatPager, modifier = Modifier.fillMaxSize()) { page ->
+                        val draftKey = if (page == 0) "room:$roomId" else "peer:$pmTargetUid"
                         ChatPanel(
-                            chatTab = chatTab,
-                            onTabChange = { chatTab = it },
+                            chatTab = page,
+                            avatarFor = { message ->
+                                val uid = when {
+                                    message.isMe -> myUid
+                                    !message.senderUid.isNullOrEmpty() -> message.senderUid
+                                    page == 1 -> pmTargetUid
+                                    else -> users.singleOrNull {
+                                        it.nickname == message.sender && (message.senderId == 0 || message.senderId == it.id)
+                                    }?.uid
+                                }
+                                uid?.let { userAvatars[it] }
+                            },
                             channelMessages = channelMessages,
-                            privateMessages = pmTargetUid?.let { uid ->
-                                privateMessages[uid] ?: emptyList()
-                            } ?: privateMessages.values.flatten().sortedBy { it.timestamp },
-                            messageText = messageText,
+                            privateMessages = pmTargetUid?.let { privateMessages[it] }.orEmpty(),
+                            messageText = drafts[draftKey].orEmpty(),
                             onMessageChange = { drafts[draftKey] = it },
                             pmTarget = pmTarget,
-                            selectedPeer = pmTargetUid,
                             onPickPeer = { pickingPeer = true },
-                            pmConversationUsers = pmConversationUsers,
-                            onSelectPmUser = { uid -> pmTargetUid = uid },
-                            onClearPmTarget = { pmTargetUid = null },
-                            onSend = {
-                                if (chatTab == 0) viewModel.sendChannelMessage(messageText)
-                                else pmTargetUid?.let { viewModel.sendPrivateMessage(it, messageText) }
+                            onSend = { body ->
+                                if (page == 0) viewModel.sendChannelMessage(body)
+                                else pmTargetUid?.let { viewModel.sendPrivateMessage(it, body) }
                                 drafts.remove(draftKey)
                             },
-                            speakers = users.filter { it.channelId == roomId && it.isTalking }.joinToString { it.nickname },
-                            unreadPrivatePerUser = unreadPrivate,
+                            conversation = draftKey,
+                            receivedPreviews = receivedPreviews,
                             showLinkThumbnails = showLinkThumbnails,
                             autoLoadImages = autoLoadImages,
                             canUploadFiles = (channelPermissions and dev.tslib.Channel.PERM_FILE_UPLOAD) != 0L,
                             onUploadFile = { fileName, data ->
-                                viewModel.uploadAndSendFile(fileName, data, chatTab == 1, pmTargetUid)
+                                viewModel.uploadAndSendFile(fileName, data, page == 1, pmTargetUid)
                             },
                             onDownload = { attachment -> viewModel.downloadAttachment(attachment) },
                         )
@@ -503,20 +516,33 @@ fun ServerScreen(
             }
     }
 
+    if (choosePattern) {
+        dev.tsdroid.ui.component.GlassBottomSheet(onDismissRequest = { choosePattern = false }) {
+            ChatPatternPicker(prefs.chatPattern) { pattern ->
+                editScope.launch { settings.setAppearance(prefs.copy(chatPattern = pattern)) }
+                choosePattern = false
+            }
+        }
+    }
     if (pickingPeer) {
-        val peers = users.filter { it.id != viewModel.myClientId }
-        dev.tsdroid.ui.component.GlassBottomSheet(onDismissRequest = { pickingPeer = false }) {
+        val online = onlinePeers.keys
+        val peers = PrivateConversations.pickerKeys(online, privateMessages.keys, unreadPrivate)
+        dev.tsdroid.ui.component.GlassBottomSheet(onDismissRequest = { pickingPeer = false },
+            modifier = Modifier.imePadding()) {
             Text(stringResource(R.string.target_members), style = MaterialTheme.typography.titleMedium)
             androidx.compose.foundation.lazy.LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 390.dp)) {
                 items(peers.size) { i ->
                     val peer = peers[i]
                     TextButton(onClick = {
-                        pmTargetUid = PrivateConversations.keyFor(peer.uid, peer.id)
+                        pmTargetUid = peer
                         pickingPeer = false
                     }) {
-                        Icon(AppIcons.Profile, null)
+                        Icon(if (peer == pmTargetUid) AppIcons.Confirm else AppIcons.Profile, null)
                         Spacer(Modifier.width(10.dp))
-                        Text(peer.nickname, Modifier.weight(1f))
+                        Text(peerName(peer), Modifier.weight(1f))
+                        if (peer !in online) Text(stringResource(R.string.whisper_target_offline))
+                        val unread = unreadPrivate[peer] ?: 0
+                        if (unread > 0) Badge { Text(unread.toString()) }
                     }
                 }
             }
@@ -614,8 +640,7 @@ fun ServerScreen(
                 // Open the conversation under the peer's uid, matching every other
                 // entry point into private chat.
                 users.find { it.id == id }?.let { pmTargetUid = PrivateConversations.keyFor(it.uid, it.id) }
-                chatTab = 1
-                chatOpen = true
+                selectChat(1)
             }
             userPanelUserId = null
         },
@@ -627,6 +652,8 @@ fun ServerScreen(
         isSelf = panelUser != null && panelUser.id == viewModel.myClientId,
         knownServerGroups = serverGroups,
         knownChannelGroups = channelGroups,
+        avatarBusy = avatarBusy,
+        onChangeAvatar = { avatarPicker.launch("image/*") },
         onChangeNickname = {
             // Close the panel first: two glass overlays stacked read as a bug.
             userPanelUserId = null
@@ -677,22 +704,18 @@ fun ServerScreen(
 @Composable
 fun ChatPanel(
     chatTab: Int,
-    onTabChange: (Int) -> Unit,
+    avatarFor: (ChatMessage) -> ImageBitmap?,
     channelMessages: List<ChatMessage>,
     privateMessages: List<ChatMessage>,
     messageText: String,
     onMessageChange: (String) -> Unit,
     pmTarget: User?,
-    selectedPeer: String?,
     onPickPeer: () -> Unit,
-    pmConversationUsers: List<Pair<String, String>>,
-    onSelectPmUser: (String) -> Unit,
-    onClearPmTarget: () -> Unit,
-    onSend: () -> Unit,
-    speakers: String,
-    unreadPrivatePerUser: Map<String, Int>,
+    onSend: (String) -> Unit,
+    conversation: String,
+    receivedPreviews: Boolean,
     showLinkThumbnails: Boolean,
-    autoLoadImages: Boolean = true,
+    autoLoadImages: Boolean = false,
     canUploadFiles: Boolean = true,
     onUploadFile: (String, ByteArray) -> Unit = { _, _ -> },
     onDownload: ((FileAttachment) -> StateFlow<DownloadState>)? = null,
@@ -737,211 +760,52 @@ fun ChatPanel(
             }
         }
     }
-    AppPanel(
-        modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(0.dp),
-        elevation = 0.dp,
-        contentPadding = PaddingValues(0.dp),
-    ) { contentColor ->
-        CompositionLocalProvider(
-            LocalContentColor provides contentColor,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
-            ) {
-                if (speakers.isNotBlank()) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(AppIcons.Channel, stringResource(R.string.state_live), Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(6.dp))
-                        Text(speakers, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                // PM conversation selector
-                if (chatTab == 1) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        TextButton(onClick = onPickPeer) { Text("+ " + stringResource(R.string.target_members)) }
-                        // "All" chip — the selected container is a small glass pill, not an
-                        // opaque primary/secondary container fill.
-                        GlassFilterChip(selected = selectedPeer == null) {
-                            val chipColor = if (selectedPeer == null) LocalContentColor.current
-                                else LocalContentColor.current.copy(alpha = 0.78f)
-                            FilterChip(
-                                selected = selectedPeer == null,
-                                onClick = { onClearPmTarget() },
-                                label = {
-                                    Text(stringResource(R.string.filter_all), color = chipColor)
-                                },
-                                leadingIcon = if (selectedPeer == null) {
-                                    {
-                                        Icon(
-                                            AppIcons.Sms,
-                                            null,
-                                            Modifier.size(16.dp),
-                                            tint = chipColor,
-                                        )
-                                    }
-                                } else null,
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = Color.Transparent,
-                                ),
-                            )
-                        }
-                        // One chip per conversation peer (keyed by uid)
-                        pmConversationUsers.forEach { (peerKey, nickname) ->
-                            val isSelected = selectedPeer == peerKey
-                            val userUnread = unreadPrivatePerUser[peerKey] ?: 0
-                            GlassFilterChip(selected = isSelected) {
-                                val chipColor = if (isSelected) LocalContentColor.current
-                                    else LocalContentColor.current.copy(alpha = 0.78f)
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = { onSelectPmUser(peerKey) },
-                                    label = {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(nickname, color = chipColor)
-                                            if (userUnread > 0) {
-                                                Spacer(Modifier.width(4.dp))
-                                                Badge { Text("$userUnread") }
-                                            }
-                                        }
-                                    },
-                                    leadingIcon = if (isSelected) {
-                                        {
-                                            Icon(
-                                                AppIcons.Profile,
-                                                null,
-                                                Modifier.size(16.dp),
-                                                tint = chipColor,
-                                            )
-                                        }
-                                    } else null,
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = Color.Transparent,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Messages
-                val messages = when (chatTab) {
-                    0 -> channelMessages
-                    1 -> privateMessages
-                    else -> emptyList()
-                }
-                // Swipe left/right to switch between the channel and the private tabs, like the app's
-                // other tab hosts. Only horizontal drags are claimed, so the list still scrolls
-                // vertically; a swipe past a third of the width switches, anything shorter springs
-                // back.
-                var swipeDrag by remember { mutableFloatStateOf(0f) }
-                ChatView(
-                    messages = messages,
-                    showLinkThumbnails = showLinkThumbnails,
-                    autoLoadImages = autoLoadImages,
-                    onDownload = onDownload,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .draggable(
-                            orientation = Orientation.Horizontal,
-                            state = rememberDraggableState { delta -> swipeDrag += delta },
-                            onDragStopped = {
-                                val travelled = swipeDrag
-                                swipeDrag = 0f
-                                val threshold = 120f
-                                if (travelled < -threshold && chatTab == 0) onTabChange(1)
-                                else if (travelled > threshold && chatTab == 1) onTabChange(0)
-                            },
-                        ),
-                )
-
-                // Message input
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (canUploadFiles) {
-                        IconButton(
-                            onClick = { filePickerLauncher.launch("*/*") },
-                            enabled = chatTab == 0 || pmTarget != null,
-                        ) {
-                            Icon(AppIcons.Attach, contentDescription = stringResource(R.string.attach_file))
-                        }
-                    }
-                    OutlinedTextField(
-                        value = messageText,
-                        shape = RoundedCornerShape(LocalAppearance.current.radius.dp),
-                        onValueChange = onMessageChange,
-                        modifier = Modifier.weight(1f),
-                        placeholder = {
-                            Text(
-                                when {
-                                    chatTab == 0 -> stringResource(R.string.message_channel_placeholder)
-                                    else -> stringResource(R.string.message_private_placeholder, pmTarget?.nickname ?: "?")
-                                }
-                            )
-                        },
-                        singleLine = true,
-                        enabled = chatTab == 0 || pmTarget != null,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = LocalContentColor.current,
-                            unfocusedTextColor = LocalContentColor.current,
-                            disabledTextColor = LocalContentColor.current.copy(alpha = 0.38f),
-                            focusedContainerColor = LocalContentColor.current.copy(alpha = 0.10f),
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = LocalContentColor.current.copy(alpha = 0.35f),
-                            disabledBorderColor = LocalContentColor.current.copy(alpha = 0.15f),
-                            focusedPlaceholderColor = LocalContentColor.current.copy(alpha = 0.55f),
-                            unfocusedPlaceholderColor = LocalContentColor.current.copy(alpha = 0.55f),
-                            disabledPlaceholderColor = LocalContentColor.current.copy(alpha = 0.30f),
-                            cursorColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    )
-                    FilledIconButton(
-                        onClick = onSend,
-                        enabled = messageText.isNotBlank() &&
-                            (chatTab == 0 || pmTarget != null),
-                    ) {
-                        Icon(AppIcons.Send, contentDescription = stringResource(R.string.send))
-                    }
-                }
+    val canSend = chatTab == 0 || pmTarget != null
+    var quote by remember(conversation) { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
+        if (chatTab == 1) {
+            TextButton(onClick = onPickPeer, modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp))) {
+                Icon(AppIcons.Add, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(R.string.target_members))
             }
         }
-    }
-}
 
-/**
- * Selected filter chips sit on a small glass pill instead of the previous opaque
- * primary/secondary container fill. The chip's own container stays transparent, and the chip's
- * label/icon colours are set explicitly to `LocalContentColor` at the call site, so the selected
- * state reads as "brighter label on glass" and the unselected one stays flat on the panel glass.
- */
-@Composable
-private fun GlassFilterChip(
-    selected: Boolean,
-    chip: @Composable () -> Unit,
-) {
-    if (selected) {
-        AppCard(
-            shape = RoundedCornerShape(8.dp),
-            elevation = 2.dp,
-        ) { chip() }
-    } else {
-        chip()
+        // Messages
+        val messages = when (chatTab) {
+            0 -> channelMessages
+            1 -> privateMessages
+            else -> emptyList()
+        }
+        ChatView(
+            avatarFor = avatarFor,
+            messages = messages,
+            receivedPreviews = receivedPreviews,
+            showLinkThumbnails = showLinkThumbnails,
+            autoLoadImages = autoLoadImages,
+            onDownload = onDownload,
+            onQuote = if (canSend) { value -> quote = value } else null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        )
+
+        ChatComposer(
+            value = messageText,
+            onChange = onMessageChange,
+            enabled = canSend,
+            placeholder = if (chatTab == 0) stringResource(R.string.message_channel_placeholder)
+                else if (pmTarget == null) stringResource(R.string.target_members)
+                else stringResource(R.string.message_private_placeholder, pmTarget.nickname),
+            quote = quote,
+            onCancelQuote = { quote = null },
+            onAttach = if (canUploadFiles) ({ filePickerLauncher.launch("*/*") }) else null,
+            onSend = {
+                onSend(quote?.let { "› $it\n$messageText" } ?: messageText)
+                quote = null
+            },
+        )
     }
 }
 

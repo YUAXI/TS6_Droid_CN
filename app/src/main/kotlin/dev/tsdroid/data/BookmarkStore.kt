@@ -69,6 +69,7 @@ class BookmarkStore(private val context: Context) {
                 current[index] = bookmark.copy(
                     serverName = bookmark.serverName ?: old.serverName,
                     iconId = if (bookmark.iconId != 0L) bookmark.iconId else old.iconId,
+                    emblem = old.emblem,
                 )
                 prefs[KEY_BOOKMARKS] = serializeBookmarks(current)
             }
@@ -84,6 +85,16 @@ class BookmarkStore(private val context: Context) {
 
     val lastBookmarkAddress: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[KEY_LAST_BOOKMARK_ADDRESS] ?: ""
+    }
+
+    suspend fun setEmblem(index: Int, address: String, emblem: String?) {
+        context.dataStore.edit { prefs ->
+            val current = parseBookmarks(prefs[KEY_BOOKMARKS] ?: "[]").toMutableList()
+            val item = current.getOrNull(index) ?: return@edit
+            if (item.address != address) return@edit
+            current[index] = item.copy(emblem = emblem)
+            prefs[KEY_BOOKMARKS] = serializeBookmarks(current)
+        }
     }
 
     suspend fun updateServerInfo(address: String, serverName: String, iconId: Long) {
@@ -124,6 +135,7 @@ class BookmarkStore(private val context: Context) {
                     channel = obj.optionalString("channel"),
                     serverName = obj.optionalString("serverName"),
                     iconId = obj.optLong("iconId", 0L),
+                    emblem = obj.optionalString("emblem"),
                 )
             } catch (_: Exception) {
                 // A single malformed entry must not discard the user's other servers.
@@ -198,6 +210,7 @@ class BookmarkStore(private val context: Context) {
                     put("channel", bookmark.channel ?: JSONObject.NULL)
                     put("serverName", bookmark.serverName ?: JSONObject.NULL)
                     put("iconId", bookmark.iconId)
+                    bookmark.emblem?.let { put("emblem", it) }
                 },
             )
         }

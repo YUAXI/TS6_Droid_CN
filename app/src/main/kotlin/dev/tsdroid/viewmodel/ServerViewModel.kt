@@ -13,7 +13,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.tsdroid.bridge.AudioBridge
-import dev.tsdroid.bridge.AvatarCache
+import dev.tsdroid.bridge.encodeAvatar
 import dev.tsdroid.bridge.FileCache
 import dev.tsdroid.bridge.IconCache
 import dev.tsdroid.bridge.MicMode
@@ -25,6 +25,8 @@ import dev.tsdroid.data.BookmarkStore
 import dev.tsdroid.data.MessageStore
 import dev.tsdroid.data.NicknameRules
 import dev.tsdroid.data.PrivateConversations
+import dev.tsdroid.data.ChatLinkParser
+import dev.tsdroid.data.attachmentPath
 import dev.tsdroid.data.SettingsStore
 import dev.tsdroid.data.UserAudioStore
 import dev.tsdroid.han.R
@@ -67,6 +69,7 @@ data class ChatMessage(
     val isPrivate: Boolean = false,
     val senderId: Int = 0,
     val fileAttachment: FileAttachment? = null,
+    val senderUid: String? = null,
 )
 
 sealed class DownloadState {
@@ -212,7 +215,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     private val settingsStore = SettingsStore(application)
     private val userAudioStore = UserAudioStore(application)
     private val iconCache = IconCache(application.cacheDir)
-    private val avatarCache = AvatarCache(application.cacheDir)
     private val fileCache = FileCache(application)
     private var serverAddress: String? = null
 
@@ -465,6 +467,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                 settingsStore.vadThresholdDb.collect { audioBridge?.setVadThresholdDb(it) }
             }
             connectionService = service
+            viewModelScope.launch { service.avatarCache.avatars.collect { _avatars.value = it } }
             _awayStatus.value = service.sessionStatus
             _awayMessage.value = service.sessionAwayMessage
             queriedPermChannels.clear()
@@ -479,7 +482,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch {
                 service.tsClient.users.collect {
                     _rawUsers.value = it
-                    loadAvatars(it)
                     syncUserAudio(it)
                 }
             }
@@ -628,24 +630,27 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun loadAvatars(users: List<User>) {
-        val client = tsClient ?: return
-        for (user in users) {
-            val uid = user.uid ?: continue
-            if (uid.isEmpty()) continue
-            if (user.isQuery) continue
-            if (user.avatarId.isNullOrEmpty()) continue  // no avatar on server
-            if (avatarCache.getAvatar(uid) != null) continue
-            if (avatarCache.hasNoAvatar(uid)) continue
-            Log.d(TAG, "loadAvatars: launching download for ${user.nickname}")
-            viewModelScope.launch {
-                avatarCache.loadAvatar(uid, client)
-                val avatar = avatarCache.getAvatar(uid)
-                if (avatar != null) {
-                    _avatars.value = _avatars.value + (uid to avatar)
-                    Log.i(TAG, "loadAvatars: avatar loaded for ${user.nickname}")
-                }
+    private val _avatarBusy = MutableStateFlow(false)
+    val avatarBusy = _avatarBusy.asStateFlow()
+
+    fun changeAvatar(uri: android.net.Uri, uid: String) {
+        if (_avatarBusy.value) return
+        val service = connectionService ?: return
+        _avatarBusy.value = true
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val success = try {
+                val bytes = encodeAvatar(app.contentResolver, uri)
+                service === connectionService && service.tsClient.uploadAvatar(uid, bytes, service.avatarCache)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            } finally {
+                _avatarBusy.value = false
             }
+            Toast.makeText(app, if (success) R.string.avatar_uploaded else R.string.avatar_failed,
+                Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -752,7 +757,8 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                                         sender = sender, 
                                         text = displayText, 
                                         isPrivate = true, 
-                                        senderId = id, 
+                                        senderId = id,
+                                        senderUid = _rawUsers.value.firstOrNull { it.id == id }?.uid,
                                         fileAttachment = attachment
                                     )
                                     
@@ -777,7 +783,9 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                                     // Safely create and add channel message
                                     val msg = ChatMessage(
                                         sender = sender, 
-                                        text = displayText, 
+                                        text = displayText,
+                                        senderId = senderId ?: 0,
+                                        senderUid = _rawUsers.value.firstOrNull { it.id == senderId }?.uid,
                                         fileAttachment = attachment
                                     )
                                     
@@ -819,8 +827,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                 val fileSize = json.optLong("file_size", 0)
                 val fileId = json.optString("file_id", "")
                 if (fileName.isEmpty() || fileId.isEmpty()) return null
-                val ext = fileName.substringAfterLast('.', "").lowercase()
-                val isImage = ext in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
+                val isImage = ChatLinkParser.isImageName(fileName)
                 FileAttachment(fileName, fileSize, fileId, isImage)
             } catch (_: Exception) { null }
         }
@@ -831,11 +838,11 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                 // Extract the ts3file:// URL (until whitespace or end of string)
                 val urlStr = text.substring(ts3Start).takeWhile { !it.isWhitespace() }
                 val uri = android.net.Uri.parse(urlStr)
-                val fileName = uri.getQueryParameter("filename") ?: return null
+                val fileName = attachmentPath(uri.getQueryParameter("path"),
+                    uri.getQueryParameter("filename") ?: return null) ?: return null
                 val fileSize = uri.getQueryParameter("size")?.toLongOrNull() ?: 0L
                 val channelId = uri.getQueryParameter("channel")?.toLongOrNull() ?: 0L
-                val ext = fileName.substringAfterLast('.', "").lowercase()
-                val isImage = ext in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
+                val isImage = ChatLinkParser.isImageName(fileName)
                 FileAttachment(fileName, fileSize, fileId = "", isImage, channelId = channelId)
             } catch (_: Exception) { null }
         }
@@ -1235,8 +1242,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                 val fileDateTime = System.currentTimeMillis() / 1000
                 val ts3Url = buildTs3FileUrl(host, port, channelId, "/", fileName, data.size.toLong(), fileDateTime)
 
-                val ext = fileName.substringAfterLast('.', "").lowercase()
-                val isImage = ext in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
+                val isImage = ChatLinkParser.isImageName(fileName)
                 val attachment = FileAttachment(fileName, data.size.toLong(), fileId = "", isImage, channelId = channelId)
                 val meSender = getApplication<Application>().getString(R.string.me_sender)
 
@@ -1268,7 +1274,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
 
         // Return existing in-memory result if already loaded
         downloadCache[cacheKey]?.let { existing ->
-            if (existing.value is DownloadState.Done) return existing
+            if (existing.value !is DownloadState.Error) return existing
         }
 
         val state = MutableStateFlow<DownloadState>(DownloadState.Downloading)
@@ -1290,7 +1296,13 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             // Check disk cache first
             val cached = fileCache.get(host, cachePath)
-            val bytes = cached ?: client.downloadFile(channelId, "/${attachment.fileName}")
+            val bytes = cached ?: try {
+                client.downloadFile(channelId, "/" + attachment.fileName.trimStart('/'))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
 
             if (bytes != null) {
                 // Save to disk cache if this was a fresh download
@@ -1307,7 +1319,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                     state.value = DownloadState.Done(null, dlUri)
                 }
             } else {
-                downloadCache.remove(cacheKey)
                 state.value = DownloadState.Error(getApplication<Application>().getString(R.string.download_failed))
             }
         }
@@ -1455,9 +1466,9 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         val port = addr.substringAfter(':', "9987")
         val currentPath = _currentFilePath.value
         val ts3Url = buildTs3FileUrl(host, port, channelId, currentPath, fileName, fileSize)
-        val ext = fileName.substringAfterLast('.', "").lowercase()
-        val isImage = ext in setOf("png", "jpg", "jpeg", "gif", "webp", "bmp")
-        val attachment = FileAttachment(fileName, fileSize, fileId = "", isImage, channelId = channelId)
+        val isImage = ChatLinkParser.isImageName(fileName)
+        val path = attachmentPath(currentPath, fileName) ?: return
+        val attachment = FileAttachment(path, fileSize, fileId = "", isImage, channelId = channelId)
         val meSender = getApplication<Application>().getString(R.string.me_sender)
 
         val resolvedKey = targetPeerKey?.let { resolvePeerKey(it) }

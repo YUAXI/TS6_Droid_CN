@@ -45,6 +45,7 @@ import dev.tsdroid.data.Appearance
 import dev.tsdroid.data.SettingsStore
 import dev.tsdroid.han.R
 import dev.tsdroid.ui.component.AppCard
+import dev.tsdroid.ui.component.ChatPatternPicker
 import dev.tsdroid.ui.component.GlassDialog
 import dev.tsdroid.ui.icon.AppIcons
 import dev.tsdroid.ui.theme.LocalAppearance
@@ -65,6 +66,7 @@ fun SettingsPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsStore = remember { SettingsStore(context) }
+    val receivedPreviews by settingsStore.receivedPreviews.collectAsStateWithLifecycle(initialValue = false)
     val showLinkThumbnails by settingsStore.showLinkThumbnails.collectAsStateWithLifecycle(initialValue = false)
     val autoLoadImages by settingsStore.autoLoadImages.collectAsStateWithLifecycle(initialValue = false)
     // Default matches the store default (enabled) so the switch does not
@@ -223,6 +225,9 @@ fun SettingsPage(
                                     update(prefs.copy(radius = it))
                                 }
                             }
+                        }
+                        AppCard(Modifier.fillMaxWidth()) {
+                            ChatPatternPicker(prefs.chatPattern) { update(prefs.copy(chatPattern = it)) }
                         }
                         AppCard(Modifier.fillMaxWidth()) {
                             Column {
@@ -433,6 +438,13 @@ fun SettingsPage(
                                     checked = autoLoadImages,
                                     onCheckedChange = { scope.launch { settingsStore.setAutoLoadImages(it) } },
                                 )
+                                SettingsSwitchRow(
+                                    label = stringResource(R.string.received_previews),
+                                    checked = receivedPreviews,
+                                    onCheckedChange = { scope.launch { settingsStore.setReceivedPreviews(it) } },
+                                )
+                                Text(stringResource(R.string.preview_privacy), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }

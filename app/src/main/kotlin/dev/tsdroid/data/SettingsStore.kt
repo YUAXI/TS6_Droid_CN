@@ -22,6 +22,7 @@ private val Context.settingsDataStore by preferencesDataStore(name = "settings")
 private val KEY_AUDIO_GAIN = floatPreferencesKey("audio_gain")
 private val KEY_MIC_GAIN = floatPreferencesKey("mic_gain")
 private val KEY_SHOW_LINK_THUMBNAILS = booleanPreferencesKey("show_link_thumbnails")
+private val KEY_RECEIVED_PREVIEWS = booleanPreferencesKey("received_link_previews")
 private val KEY_AUTO_LOAD_IMAGES = booleanPreferencesKey("auto_load_images")
 private val KEY_LANGUAGE = stringPreferencesKey("language")
 private val KEY_ENABLE_FLOATING_WINDOW = booleanPreferencesKey("enable_floating_window")
@@ -34,6 +35,14 @@ private val KEY_PTT_MODE = booleanPreferencesKey("ptt_mode")
 private val KEY_MIC_MODE = stringPreferencesKey("mic_mode")
 private val KEY_VAD_THRESHOLD_DB = floatPreferencesKey("vad_threshold_db")
 
+enum class ChatPattern {
+    BREEZE, COSMOS, OCEAN, FOREST, CAFE, PLAIN;
+
+    companion object {
+        fun fromSetting(key: String?) = entries.firstOrNull { it.name == key } ?: BREEZE
+    }
+}
+
 data class Appearance(
     val mode: Int = 0,
     val accent: Int = 0,
@@ -43,6 +52,7 @@ data class Appearance(
     val gradient: Boolean = true,
     val overlayOpacity: Int = 95,
     val startCollapsed: Boolean = true,
+    val chatPattern: ChatPattern = ChatPattern.BREEZE,
 )
 
 private val modeKey = intPreferencesKey("theme_mode")
@@ -50,6 +60,7 @@ private val accentKey = intPreferencesKey("theme_accent")
 private val radiusKey = intPreferencesKey("theme_radius")
 private val glassKey = booleanPreferencesKey("theme_liquid")
 private val reducedKey = booleanPreferencesKey("theme_reduced")
+private val patternKey = stringPreferencesKey("chat_pattern")
 private val gradientKey = booleanPreferencesKey("theme_gradient")
 private val opacityKey = intPreferencesKey("overlay_opacity")
 private val collapsedKey = booleanPreferencesKey("overlay_collapsed")
@@ -63,6 +74,7 @@ class SettingsStore(private val context: Context) {
             liquid = p[glassKey] ?: true,
             reducedMotion = p[reducedKey] ?: false,
             gradient = p[gradientKey] ?: true,
+            chatPattern = ChatPattern.fromSetting(p[patternKey]),
             overlayOpacity = (p[opacityKey] ?: 95).coerceIn(45, 100),
             startCollapsed = p[collapsedKey] ?: true,
         )
@@ -76,6 +88,7 @@ class SettingsStore(private val context: Context) {
             p[glassKey] = value.liquid
             p[reducedKey] = value.reducedMotion
             p[gradientKey] = value.gradient
+            p[patternKey] = value.chatPattern.name
             p[opacityKey] = value.overlayOpacity
             p[collapsedKey] = value.startCollapsed
         }
@@ -88,6 +101,13 @@ class SettingsStore(private val context: Context) {
     /** Manual mic gain multiplier: 0 = mic off, 4 = +12 dB boost. */
     val micGain: Flow<Float> = context.settingsDataStore.data
         .map { it[KEY_MIC_GAIN] ?: 1.0f }
+
+    val receivedPreviews: Flow<Boolean> = context.settingsDataStore.data
+        .map { it[KEY_RECEIVED_PREVIEWS] ?: false }
+
+    suspend fun setReceivedPreviews(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_RECEIVED_PREVIEWS] = enabled }
+    }
 
     val showLinkThumbnails: Flow<Boolean> = context.settingsDataStore.data
         .map { it[KEY_SHOW_LINK_THUMBNAILS] ?: false }

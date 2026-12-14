@@ -4,6 +4,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- ConnectivityManager.registerNetworkCallback 必需：WiFi/蜂窝切换时立即重连
          （缺这条权限时回调不会送达，系统只会静默降级为等心跳超时） -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -35,6 +36,7 @@
 
         <activity
             android:name="dev.tsdroid.MainActivity"
+            android:windowSoftInputMode="adjustResize"
             android:exported="true"
             android:theme="@style/Theme.TSDroid">
             <intent-filter>

@@ -71,6 +71,8 @@ fun UserPanelSheet(
     onChangeNickname: (() -> Unit)? = null,
     /** Self panel only: open the status sheet (在线 / 离开 / 勿扰). */
     onChangeStatus: (() -> Unit)? = null,
+    onChangeAvatar: (() -> Unit)? = null,
+    avatarBusy: Boolean = false,
 ) {
     if (user == null) return
 
@@ -85,11 +87,11 @@ fun UserPanelSheet(
                 modifier = Modifier.weight(1f),
             )
             if (isSelf) {
-                Text(
-                    text = stringResource(R.string.user_panel_self),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                if (onChangeAvatar != null) {
+                    TextButton(onClick = onChangeAvatar, enabled = !avatarBusy && !user.uid.isNullOrBlank()) {
+                        Text(stringResource(if (avatarBusy) R.string.avatar_pending else R.string.avatar_change))
+                    }
+                }
             }
         }
 

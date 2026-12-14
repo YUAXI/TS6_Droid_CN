@@ -91,6 +91,7 @@ class MessageStore(private val context: Context) {
             put("ts", msg.timestamp)
             put("me", msg.isMe)
             put("sid", msg.senderId)
+            msg.senderUid?.let { put("uid", it) }
             msg.fileAttachment?.let { fa ->
                 put(
                     "fa",
@@ -157,6 +158,7 @@ class MessageStore(private val context: Context) {
                 isMe = o.optBoolean("me", false),
                 isPrivate = isPrivate,
                 senderId = o.optInt("sid", 0),
+                senderUid = o.optString("uid").takeIf { it.isNotBlank() },
                 fileAttachment = o.optJSONObject("fa")?.let { fa ->
                     FileAttachment(
                         fileName = fa.getString("fn"),

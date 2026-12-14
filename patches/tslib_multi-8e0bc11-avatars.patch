@@ -1,0 +1,95 @@
+--- a/crates/tslib-core/src/client.rs
++++ b/crates/tslib-core/src/client.rs
+@@ -113,6 +113,7 @@
+     /// The member list has to follow the user's choice even before the server
+     /// answers, and TS3 does not echo our own `clientupdate` back to us.
+     self_away: Option<(bool, Option<String>)>,
++    self_avatar: Option<String>,
+     /// Channel of the move we last asked for (and when): an
+     /// "invalid channel password" answer is matched against it.
+     pending_move: Option<(u64, Instant)>,
+@@ -161,6 +162,7 @@
+             self_input_muted: None,
+             self_nickname: None,
+             self_away: None,
++            self_avatar: None,
+             pending_move: None,
+             pending_file_list: None,
+             pending_perm_overview: None,
+@@ -810,6 +812,7 @@
+                     }
+                 }
+             }
++            PropertyId::ClientAvatarHash(client_id) |
+             PropertyId::ClientName(client_id) |
+             PropertyId::ClientInputMuted(client_id) |
+             PropertyId::ClientOutputMuted(client_id) |
+@@ -1186,6 +1189,11 @@
+                 user.nickname = nickname.clone();
+             }
+         }
++        if let (Some(id), Some(hash)) = (self.client_id, &self.self_avatar) {
++            if let Some(user) = users.iter_mut().find(|u| u.id == id) {
++                user.avatar_id = Some(hash.clone());
++            }
++        }
+         // Away status is a clientupdate too, so it needs the same treatment:
+         // without it the member list would show us online right after we set
+         // an away message.
+@@ -1232,6 +1240,11 @@
+         if let (Some(client_id), Some(nickname)) = (self.client_id, self.self_nickname.as_ref()) {
+             if let Some(user) = users.iter_mut().find(|u| u.id == client_id) {
+                 user.nickname = nickname.clone();
++            }
++        }
++        if let (Some(id), Some(hash)) = (self.client_id, &self.self_avatar) {
++            if let Some(user) = users.iter_mut().find(|u| u.id == id) {
++                user.avatar_id = Some(hash.clone());
+             }
+         }
+         // Away status is a clientupdate too, so it needs the same treatment:
+@@ -1818,6 +1831,19 @@
+         Ok(())
+     }
+
++    /// Advertise an already uploaded avatar. The sender need not receive its own update.
++    pub fn set_avatar_hash(&mut self, hash: &str) -> Result<()> {
++        if hash.len() != 32 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
++            return Err(Error::Internal("Invalid avatar digest".into()));
++        }
++        let con = self.connection.as_mut().ok_or(ConnectionError::NotConnected)?;
++        let mut cmd = OutCommand::new(Direction::C2S, Flags::empty(), PacketType::Command, "clientupdate");
++        cmd.write_arg("client_flag_avatar", &hash);
++        cmd.send(con).map_err(|e| Error::Internal(e.to_string()))?;
++        self.self_avatar = Some(hash.to_owned());
++        Ok(())
++    }
++
+     /// Set our own away state (`clientupdate client_away=1` plus an optional
+     /// `client_away_message`), i.e. the desktop client's status menu.
+     ///
+--- a/crates/tslib-jni/src/client.rs
++++ b/crates/tslib-jni/src/client.rs
+@@ -1008,6 +1008,22 @@
+     to_jni_result(&mut env, handle.client.set_nickname(&nickname));
+ }
+
++/// Publish the digest of the file uploaded to /avatar.
++#[unsafe(no_mangle)]
++pub extern "system" fn Java_dev_tslib_Client_nativeSetAvatarHash(
++    mut env: JNIEnv,
++    _class: JClass,
++    ptr: jlong,
++    hash: JString,
++) {
++    let hash = match require_string(&mut env, &hash) {
++        Ok(s) => s,
++        Err(()) => return,
++    };
++    let handle = ptr_to_handle(ptr);
++    to_jni_result(&mut env, handle.client.set_avatar_hash(&hash));
++}
++
+ /// `Client.setAway(away, message)` - the desktop client's status menu.
+ ///
+ /// `away = false` clears both the flag and the away message; a `null` or blank

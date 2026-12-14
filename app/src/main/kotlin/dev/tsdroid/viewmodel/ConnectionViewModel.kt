@@ -345,6 +345,10 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun setEmblem(index: Int, address: String, emblem: String?) {
+        viewModelScope.launch { bookmarkStore.setEmblem(index, address, emblem) }
+    }
+
     fun removeBookmark(index: Int) {
         viewModelScope.launch { bookmarkStore.remove(index) }
     }

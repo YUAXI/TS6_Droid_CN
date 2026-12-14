@@ -3,6 +3,7 @@ package dev.tsdroid.ui.component
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -122,7 +123,7 @@ fun LiquidGlassNavBar(
     horizontalMargin: Dp = 16.dp,
     topMargin: Dp = 8.dp,
     bottomMargin: Dp = 12.dp,
-    pagePosition: Float? = null,
+    pager: PagerState? = null,
 ) {
     if (items.isEmpty()) return
     BoxWithConstraints(
@@ -133,7 +134,7 @@ fun LiquidGlassNavBar(
         LiquidTabs(
             items, selectedIndex, onSelect,
             Modifier.width(minOf(itemWidth * items.size, maxWidth)).height(barHeight),
-            pagePosition = pagePosition,
+            pager = pager,
         )
     }
 }
@@ -145,14 +146,15 @@ fun LiquidTabs(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    pagePosition: Float? = null,
+    pager: PagerState? = null,
 ) {
     if (items.isEmpty()) return
     val prefs = LocalAppearance.current
     val select by rememberUpdatedState(onSelect)
     val count = items.size
     var finger by remember { mutableStateOf<Float?>(null) }
-    val tracking = finger != null || pagePosition != null
+    val tracking = finger != null || pager?.isScrollInProgress == true
+    val activeIndex by rememberUpdatedState(selectedIndex)
     var raised by remember { mutableStateOf(false) }
     var touch by remember { mutableStateOf(0) }
     LaunchedEffect(tracking, touch) {
@@ -165,9 +167,9 @@ fun LiquidTabs(
         }
     }
     val reduce = prefs.reducedMotion
-    val goal = finger ?: pagePosition ?: selectedIndex.coerceAtLeast(0).toFloat()
+    val goal = finger ?: selectedIndex.coerceAtLeast(0).toFloat()
     val position by animateFloatAsState(
-        goal, if (reduce) tween(0) else spring(if (tracking) .93f else .68f, if (tracking) 2800f else 620f),
+        goal, if (reduce || pager != null) tween(0) else spring(if (tracking) .93f else .68f, if (tracking) 2800f else 620f),
         label = "dockPosition",
     )
     val lift by animateFloatAsState(
@@ -179,7 +181,7 @@ fun LiquidTabs(
         modifier.graphicsLayer {
             scaleX = 1f + lift * .025f
             scaleY = 1f + lift * .035f
-        }.pointerInput(count, rtl) {
+        }.pointerInput(count, rtl, pager) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 val slot = (size.width - 8.dp.toPx()).coerceAtLeast(1f) / count
@@ -190,6 +192,9 @@ fun LiquidTabs(
                 down.consume()
                 touch++
                 finger = start.toFloat()
+                val original = activeIndex
+                var dragged = false
+                var committed = false
                 try {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -198,13 +203,20 @@ fun LiquidTabs(
                         val delta = point(change.position.x) - point(down.position.x)
                         val raw = start + delta
                         val bound = raw.coerceIn(0f, count - 1f)
-                        finger = bound + (raw - bound).coerceIn(-1f, 1f) * .12f
+                        if (pager == null) {
+                            finger = bound + (raw - bound).coerceIn(-1f, 1f) * .12f
+                        } else if (dragged || abs(delta) > .06f) {
+                            dragged = true
+                            val current = pager.currentPage + pager.currentPageOffsetFraction
+                            pager.dispatchRawDelta((bound - current) * pager.layoutInfo.pageSize)
+                        }
                         speed.addPosition(change.uptimeMillis, change.position)
                         change.consume()
                         if (!change.pressed) {
                             if (change.position.y in -size.height * .5f..size.height * 1.5f) {
                                 val vx = speed.calculateVelocity().x * if (rtl) -1f else 1f
                                 val coast = if (abs(delta) < .12f) 0f else (vx * .065f / slot).coerceIn(-.4f, .4f)
+                                committed = true
                                 select((bound + coast).roundToInt().coerceIn(items.indices))
                             }
                             break
@@ -212,6 +224,7 @@ fun LiquidTabs(
                     }
                 } finally {
                     finger = null
+                    if (dragged && !committed && original in items.indices) select(original)
                 }
             }
         },
@@ -223,9 +236,14 @@ fun LiquidTabs(
         val direction = if (rtl) -1f else 1f
         // Keep animation reads in draw/layer scopes. Both text passes share exactly the same lens.
         val lens = {
-            val lag = (goal - position) * direction
+            // Read pager offsets during drawing only. A second spring here would trail the page.
+            val x = if (pager != null) pager.currentPage + pager.currentPageOffsetFraction else position
+            val lag = if (pager != null) {
+                val offset = (x - pager.settledPage).coerceIn(-1f, 1f)
+                1.7f * offset * (1f - abs(offset)) * direction
+            } else (goal - position) * direction
             val strain = if (glass && !reduce) (lag * .38f).coerceIn(-.20f, .20f) else 0f
-            DockLens(if (rtl) count - 1 - position else position, lift, strain)
+            DockLens(if (rtl) count - 1 - x else x, lift, strain)
         }
         Box(Modifier.matchParentSize().shadow(if (glass) 6.dp else 1.dp, CircleShape)
             .background(colors.surfaceContainer, CircleShape)
@@ -237,7 +255,7 @@ fun LiquidTabs(
                 Modifier.padding(4.dp).width(slot).fillMaxHeight()
                     .graphicsLayer {
                         val frame = lens()
-                        translationX = position * size.width * direction
+                        translationX = (if (rtl) count - 1 - frame.position else frame.position) * size.width * direction
                         scaleX = frame.widthScale
                         scaleY = frame.heightScale
                         shape = CircleShape
@@ -332,7 +350,7 @@ private fun Modifier.lensInk(index: Int, inside: Boolean, frame: () -> DockLens)
         } else {
             // Reuse the single recorded icon + label layer. Integer strip boundaries
             // avoid seams and work on Android 10 without a bitmap readback or AGSL.
-            val step = (w / 26).roundToInt().coerceAtLeast(1)
+            val step = (w / 16).roundToInt().coerceAtLeast(1)
             val start = left.toInt().coerceAtLeast(0)
             val end = kotlin.math.ceil(right).toInt().coerceAtMost(w.toInt())
             for (a in start until end step step) {

@@ -13,6 +13,21 @@ import org.junit.Test
 class PrivateConversationsTest {
 
     @Test
+    fun `picker retains offline history and surfaces unread peers without duplicates`() {
+        val peers = PrivateConversations.pickerKeys(
+            online = linkedSetOf("new", "current", "other"),
+            history = setOf("current", "offline", "other"),
+            unread = mapOf("offline" to 2, "other" to 1),
+        )
+        assertEquals(listOf("offline", "other", "new", "current"), peers)
+    }
+
+    @Test
+    fun `empty picker has no synthetic all conversations entry`() {
+        assertTrue(PrivateConversations.pickerKeys(emptySet(), emptySet(), emptyMap()).isEmpty())
+    }
+
+    @Test
     fun `numeric legacy key gains the client-id prefix`() {
         assertEquals("clid:42", PrivateConversations.migrateStoredKey("42"))
     }

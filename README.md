@@ -1,28 +1,138 @@
 # TS6 Droid 简中版
 
-基于原作者 [flamme-demon/TS6_Droid](https://github.com/flamme-demon/TS6_Droid) 的开源项目进行汉化与功能增强的 Android 客户端。
+一款轻量的 Android 端 TeamSpeak 3 / 6 客户端。加入语音频道，和队友群聊、私信或按住密聊，切到游戏后也能用悬浮窗控制麦克风。基于 [flamme-demon/TS6_Droid](https://github.com/flamme-demon/TS6_Droid) 汉化并持续改进。
 
-这是一个自由、轻量级的 TeamSpeak 3/6 安卓客户端，使用 Jetpack Compose 构建，底层由 Rust 编写的 `tslib` 驱动。
+**[下载最新 APK](https://github.com/YUAXI/TS6_Droid_CN/releases/latest)** · Android 10 及以上 · arm64-v8a · [更新日志](#更新日志)
 
-[下载最新版本](https://github.com/YUAXI/TS6_Droid_CN/releases/latest) · Android 10（API 29）及以上 · 仅支持 arm64-v8a
+## 交流与反馈
+
+<table>
+<tr>
+<td width="210" align="center"><a href="img/qq-group.jpg"><img src="img/qq-group.jpg" width="185" alt="TeamSpeak 移动端 QQ 群二维码"></a></td>
+<td valign="middle">
+
+**TeamSpeak 移动端**
+
+QQ群号 **1140408674**
+
+用 QQ 扫码或搜索群号加入，交流使用技巧、反馈问题。点击二维码可查看原图。
+
+也可以 [提交 Issue](https://github.com/YUAXI/TS6_Droid_CN/issues/new)。请附上应用版本、手机型号、Android 版本和复现步骤，截图前请遮挡服务器地址和个人信息。
+
+</td>
+</tr>
+</table>
+
+## 特性
+
+| 功能 | 使用方式 |
+| --- | --- |
+| 频道语音 | 按住说话、语音激活或开放麦克风。可调输入与输出增益、语音阈值和成员音量。 |
+| 密聊 | 选择单人、多人、频道或服务器组，按住密聊键定向发言。 |
+| 群聊与私信 | 跟手滑动切换会话，支持复制、引用、图片、视频封面及网页摘要。 |
+| 个人资料 | 更换头像、修改临时昵称、查看成员组，切换在线、离开和勿扰状态。 |
+| 后台悬浮窗 | 查看发言人、消息和频道成员，切换频道或控制麦克风及耳机。 |
+| 收藏与外观 | 六款服务器图标、五套聊天涂鸦、深浅主题和减少动态效果选项。 |
+| 文件与身份 | 管理频道文件，支持上传、下载、分享及身份文件导入导出。 |
+| 连接与更新 | 支持断线重连、可选的会话恢复、应用内更新和诊断日志。 |
+
+## 亮色界面
+
+以下截图使用示例数据，点击可查看原图。
+
+| 服务器收藏 | 频道群聊 | 外观与动效 | 音频设置 |
+| :---: | :---: | :---: | :---: |
+| [![服务器收藏](img/v2.2.0/home.png)](img/v2.2.0/home.png) | [![频道群聊](img/v2.2.0/chat.png)](img/v2.2.0/chat.png) | [![外观与动效](img/v2.2.0/theme.png)](img/v2.2.0/theme.png) | [![音频设置](img/v2.2.0/audio.png)](img/v2.2.0/audio.png) |
+
+## 使用提示
+
+- **换机前**请先导出并安全保存 `identity.ini`，不要将身份文件发给他人。
+- **自动恢复会话**会在应用私有的非备份目录保存连接信息，包含明文服务器密码。主动断开或关闭恢复后会清除记录。
+- **网页与图片预览**会直接访问相关网站。收到的网页默认手动预览，可在「设置 → 聊天」中调整。
+
+## 多电脑编译签名说明
+
+覆盖安装需要沿用此前发布包的签名证书。发布前请核对新旧 APK 的证书指纹。
+
+**仓库中不保存任何签名口令。** 构建脚本按以下顺序读取签名参数，两者都没有时回退为 debug 签名（本地开发不受影响）：
+
+1. 环境变量 `SIGNING_KEYSTORE_FILE`、`SIGNING_STORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`（CI 使用，见下）
+2. 项目根目录的 `keystore.properties`（本地使用，已被 `.gitignore` 排除）：
+
+```properties
+storePassword=你的密钥库口令
+keyAlias=ts6droid
+keyPassword=你的密钥口令
+```
+
+签名文件本身也已被 `.gitignore` 排除，不会提交到 GitHub；多电脑协作时，把 `release.keystore` 与 `keystore.properties` 复制到对应位置即可。
+
+### 生成新的签名文件
+
+如需替换签名（例如用于正式发布），在项目根目录执行：
+
+```bash
+keytool -genkey -v -keystore release.keystore -alias ts6droid -keyalg RSA -keysize 2048 -validity 10000
+```
+
+> ⚠️ 签名密钥等同应用身份：**请勿把 `release.keystore` 或口令提交到仓库或公开渠道**。一旦泄露，他人可以签出与你的应用同签名的安装包。
 
 ---
 
-## 软件演示
+## 如何进行云编译 (GitHub Actions)
 
-以下为 v2.1.10-Han 的 Android 模拟器截图，使用示例服务器、成员和聊天记录。点击图片可查看原图。
+**默认分支推送 / 手动触发**：自动编译并运行单元测试，产出 `app-debug.apk`（未混淆，体积较大）供调试，可在 Actions 页面的 **Artifacts** 下载。
 
-| 收藏服务器 | 手动连接 | 语音频道 | 频道群聊 |
-| :---: | :---: | :---: | :---: |
-| [![收藏服务器](img/v2.1.10/favorites.png)](img/v2.1.10/favorites.png) | [![手动连接](img/v2.1.10/connect.png)](img/v2.1.10/connect.png) | [![语音频道](img/v2.1.10/channels.png)](img/v2.1.10/channels.png) | [![频道群聊](img/v2.1.10/chat.png)](img/v2.1.10/chat.png) |
+**正式发布**：推送形如 `v2.1.6-Han` 的标签后，[android-release.yml](.github/workflows/android-release.yml) 会自动：
 
-| 外观与动效 | 设置首页 | 音频设置 | 悬浮窗预览 |
-| :---: | :---: | :---: | :---: |
-| [![外观与动效](img/v2.1.10/appearance.png)](img/v2.1.10/appearance.png) | [![设置首页](img/v2.1.10/settings.png)](img/v2.1.10/settings.png) | [![音频设置](img/v2.1.10/audio.png)](img/v2.1.10/audio.png) | [![悬浮窗预览](img/v2.1.10/overlay.png)](img/v2.1.10/overlay.png) |
+1. 校验标签与应用版本号一致（防止忘记改版本号导致应用内检测更新出错）
+2. 运行单元测试
+3. 用仓库 Secrets 中的证书签名打包 release APK
+4. 校验 APK 签名并在 Actions 日志打印证书指纹
+5. 计算 SHA-256 并创建 GitHub Release
+
+若签名配置缺失，工作流会在测试后提示并跳过签名和发布。手动发布前请用 `apksigner verify --print-certs` 核对新旧安装包的签名证书 SHA-256，确保一致。
+
+需要在仓库 **Settings → Secrets and variables → Actions** 中配置：`SIGNING_KEYSTORE_BASE64`（密钥库的 Base64 编码）、`SIGNING_STORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`。
 
 ---
+
+## 技术架构与配置
+
+界面使用 Jetpack Compose，语音核心使用 Rust。重建本版 ARM64 原生库时，在此前密聊和状态补丁的基础上应用[头像同步补丁](patches/tslib_multi-8e0bc11-avatars.patch)。
+
+关于底层 Rust 架构、本地编译环境搭建等技术细节，请参考原作者仓库：
+
+[flamme-demon/TS6_Droid](https://github.com/flamme-demon/TS6_Droid)
+
+---
+
+## 开源许可
+
+本项目遵循 GNU GPLv3 开源许可证。详见 [LICENSE](LICENSE) 文件。
+
+---
+
+## 贡献者
+
+感谢所有为本项目做出贡献的开发者！
+
+<a href="https://github.com/YUAXI/TS6_Droid_CN/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=YUAXI/TS6_Droid_CN&v=20260729" />
+</a>
 
 ## 更新日志
+
+### v2.2.0-Han（2026-12-15）
+
+- 群聊和私信可左右滑动切换，页面和底栏透镜同步移动。长按消息复制，点按消息可引用回复。
+- 聊天背景覆盖全屏，提供五套涂鸦和无涂鸦选项。优化键盘弹出时的布局。
+- 支持网页介绍、视频封面和图片预览，修复服务器子目录图片加载问题。
+- 在自己的成员资料里更换头像。成员列表、聊天和悬浮窗会同步更新头像。
+- 收藏服务器可选六款图标。新增首页快捷图标和按住发言的震动反馈，减少重复刷新。
+
+<details>
+<summary>历史版本（2.1.10 及更早）</summary>
 
 ### v2.1.10-Han（2026-12-14）
 
@@ -365,99 +475,4 @@ v2.1.5 移除密聊，是因为当时那条实现只能发文字私信：语音�
 - 修复窗口背景色导致的灰色底色问题
 - 统一所有组件使用 M3 颜色 token
 
----
-
-## 汉化及增强特性
-
-1. **简体中文本地化**：100% 补齐全文本简体中文翻译（`zh-rCN`）。
-2. **语言切换**：支持中文、English、Français 一键切换，无需更改手机系统语言。
-3. **内置核心语音驱动**：直接内置核心二进制库（`jniLibs`，当前仅随包提供 arm64-v8a），开箱即用。
-4. **精简安装包**：release 构建开启 R8 代码压缩与资源收缩，安装包约 **15 MB**（未压缩时约 72 MB）。
-5. **CI/CD**：云端编译并运行单元测试；签名配置完整时，推送版本标签会自动签名打包并发布 Release。
-6. **界面与图标**：主页、服务器、设置及悬浮窗采用统一的控件样式和自绘图标。
-7. **外观设置**：支持跟随系统或指定深浅色，选择主题色、调整圆角、开关渐变背景和减少动态效果。
-8. **后台悬浮窗**：连接后 App 退到后台会出现悬浮气泡（有人说话时显示说话者头像，否则显示 App 图标），可拖动并吸附屏幕边缘；轻点展开面板查看当前频道成员、切换频道、查看频道消息和私信预览、控制麦克风/声音、断开连接；长按气泡可**按住说话**，头部 ⌂ 一键回到 App。
-9. **断线自动重连与后台保活**：可分别设置网络掉线自动重连和进程被回收后自动恢复。开启恢复后，应用会在私有非备份目录保存会话信息（包括明文服务器密码），主动断开或关闭恢复会清除记录。恢复效果受系统后台限制影响。
-10. **语音控制**：麦克风模式支持「按住说话 / 语音激活 / 开放麦克风」，语音激活可调阈值；麦克风增益 0 ~ 400%，输出增益 0 ~ 800% 并带软限幅；支持按成员单独调整音量与静音（按 UID 持久化）。
-11. **音频焦点与回声消除**：来电、导航播报等独占音频时自动让位并自动恢复，无需重连；设备支持时自动启用 AEC。
-12. **身份导出 / 导入**：设置页可查看身份 UID，导出 / 导入 `identity.ini`，换机时可保住服务器权限。
-13. **服务器信息卡**：查看服务器名、平台 / 版本、在线人数、频道数、运行时长与欢迎语。
-14. **文件管理器**：浏览 / 下载 / 上传 / 新建 / 重命名 / 删除 / 分享，图片可在应用内全屏预览。
-15. **应用内更新**：检查更新后直接在应用内下载并安装 APK，更新说明支持 Markdown。
-16. **排障能力**：崩溃报告浮层（下次启动可复制摘要或保存全文）与应用内日志查看器（设置 → 更多 → 诊断日志）。
-17. **密聊（Whisper）**：与桌面端同语义的语音密语——密语列表（成员 / 整个频道 / **整个服务器组**，条目上限 10）非空时，**按住**麦克风旁的琥珀色密聊键说话只发给列表里的目标（松手立刻恢复频道发言，按住前的麦克风模式原样还原）；服务器组按协议 1.8.2.1 的组密语包发送、**由服务器解析成员**（一个组算一个目标，成员后加入也立刻听得到）；底栏与悬浮窗面板各有一个「按住密聊」麦克风，按住时先切路由再开麦，句子开头不会漏进频道；目标按 UID 归档、断线重连后自动重新下发，全部目标离线时丢弃语音而不是回落成频道广播；聊天横幅显示当前密语列表，输入的文字以私信发给同样的人，说话者头像转琥珀色。
-18. **成员组信息**：长按任意成员（**包括自己那一行**）打开的面板显示其**服务器组**与**频道组**（组名来自服务器的 `servergrouplist` / `channelgrouplist`，未取到名字时回退 `#id`，组多时该栏独立滚动；自己那一行只显示身份与组信息，对自己无意义的操作会隐藏）。
-19. **带密码的频道**：频道行显示锁图标，点击先尝试直接进入，需要密码时再提示输入（悬浮窗内为内联输入）；密码不保存，错误仍由服务端提示反馈。
-20. **频道内改临时昵称**：长按自己那一行 →「修改临时昵称」，走 `clientupdate client_nickname` 立即生效；只对本次连接有效，不写身份文件，重连后恢复连接时使用的昵称。
-21. **状态：在线 / 离开 / 勿扰**：底栏状态圆点或长按自己的面板即可切换，走 `clientupdate client_away` + 离开消息（可自定义，最多 100 字符）；「离开」只是标记，麦克风照常可用，「勿扰」则真正关闭麦克风并挡住按住说话 / 按住密聊 / 开放麦，直到切回在线；成员列表对离开的人显示月亮角标，长按面板显示其状态与离开消息。
-
----
-
-## 多电脑编译签名说明
-
-本项目使用 `release.keystore` 签名文件，确保各机器编译的 APK 签名一致，覆盖安装时不报签名冲突。
-
-**仓库中不保存任何签名口令。** 构建脚本按以下顺序读取签名参数，两者都没有时回退为 debug 签名（本地开发不受影响）：
-
-1. 环境变量 `SIGNING_KEYSTORE_FILE`、`SIGNING_STORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`（CI 使用，见下）
-2. 项目根目录的 `keystore.properties`（本地使用，已被 `.gitignore` 排除）：
-
-```properties
-storePassword=你的密钥库口令
-keyAlias=ts6droid
-keyPassword=你的密钥口令
-```
-
-签名文件本身也已被 `.gitignore` 排除，不会提交到 GitHub；多电脑协作时，把 `release.keystore` 与 `keystore.properties` 复制到对应位置即可。
-
-### 生成新的签名文件
-
-如需替换签名（例如用于正式发布），在项目根目录执行：
-
-```bash
-keytool -genkey -v -keystore release.keystore -alias ts6droid -keyalg RSA -keysize 2048 -validity 10000
-```
-
-> ⚠️ 签名密钥等同应用身份：**请勿把 `release.keystore` 或口令提交到仓库或公开渠道**。一旦泄露，他人可以签出与你的应用同签名的安装包。
-
----
-
-## 如何进行云编译 (GitHub Actions)
-
-**默认分支推送 / 手动触发**：自动编译并运行单元测试，产出 `app-debug.apk`（未混淆，体积较大）供调试，可在 Actions 页面的 **Artifacts** 下载。
-
-**正式发布**：推送形如 `v2.1.6-Han` 的标签后，[android-release.yml](.github/workflows/android-release.yml) 会自动：
-
-1. 校验标签与应用版本号一致（防止忘记改版本号导致应用内检测更新出错）
-2. 运行单元测试
-3. 用仓库 Secrets 中的证书签名打包 release APK
-4. 校验 APK 签名并在 Actions 日志打印证书指纹
-5. 计算 SHA-256 并创建 GitHub Release
-
-若签名配置缺失，工作流会在测试后提示并跳过签名和发布。手动发布前请用 `apksigner verify --print-certs` 核对新旧安装包的签名证书 SHA-256，确保一致。
-
-需要在仓库 **Settings → Secrets and variables → Actions** 中配置：`SIGNING_KEYSTORE_BASE64`（密钥库的 Base64 编码）、`SIGNING_STORE_PASSWORD`、`SIGNING_KEY_ALIAS`、`SIGNING_KEY_PASSWORD`。
-
----
-
-## 技术架构与配置
-
-关于底层 Rust 架构、本地编译环境搭建等技术细节，请参考原作者仓库：
-
-[flamme-demon/TS6_Droid](https://github.com/flamme-demon/TS6_Droid)
-
----
-
-## 开源许可
-
-本项目遵循 GNU GPLv3 开源许可证。详见 [LICENSE](LICENSE) 文件。
-
----
-
-## 贡献者
-
-感谢所有为本项目做出贡献的开发者！
-
-<a href="https://github.com/YUAXI/TS6_Droid_CN/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=YUAXI/TS6_Droid_CN&v=20260729" />
-</a>
+</details>

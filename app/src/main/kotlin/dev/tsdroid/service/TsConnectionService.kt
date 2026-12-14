@@ -199,7 +199,6 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
     private var overlayConnected by mutableStateOf(false)
     private var overlayChannelName by mutableStateOf<String?>(null)
     private var overlayActiveSpeakerId by mutableStateOf<Int?>(null)
-    private var overlayActiveSpeakerAvatar by mutableStateOf<ImageBitmap?>(null)
     /** True while the current remote burst is a whisper rather than channel talk. */
     private var overlayActiveSpeakerIsWhisper by mutableStateOf(false)
 
@@ -219,7 +218,8 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
     private var localSpeakingJob: kotlinx.coroutines.Job? = null
     private var delayedLocalSpeaking by mutableStateOf(false)
     
-    private lateinit var avatarCache: AvatarCache
+    lateinit var avatarCache: AvatarCache
+        private set
 
     // ── Floating window state ────────────────────────────────────────────────
     /** Whether the Activity is on screen. The window is for the times it is not. */
@@ -376,21 +376,6 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                             // Only update if still the pending speaker
                             if (pendingSpeakerId == speakerId) {
                                 overlayActiveSpeakerId = speakerId
-                                val speakerUser = tsClient.users.value.find { it.id == speakerId }
-                                val uid = speakerUser?.uid
-                                if (!uid.isNullOrEmpty()) {
-                                    serviceScope.launch(Dispatchers.IO) {
-                                        avatarCache.loadAvatar(uid, tsClient)
-                                        val avatar = avatarCache.getAvatar(uid)
-                                        withContext(Dispatchers.Main) {
-                                            if (overlayActiveSpeakerId == speakerId) {
-                                                overlayActiveSpeakerAvatar = avatar
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    overlayActiveSpeakerAvatar = null
-                                }
                             }
                         }
                     }
@@ -407,7 +392,6 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                             if (pendingSpeakerId == null) {
                                 overlayActiveSpeakerId = null
                                 overlayActiveSpeakerIsWhisper = false
-                                overlayActiveSpeakerAvatar = null
                             }
                         }
                     }
@@ -428,6 +412,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         }.launchIn(serviceScope)
 
         tsClient.users.onEach {
+            avatarCache.sync(it, tsClient, serviceScope)
             updateOverlayChannelName()
             if (tsClient.isConnected && !isRestoringChannel &&
                 reconnectJob?.isActive != true && resumeJob?.isActive != true
@@ -472,41 +457,9 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                 // Only update if still the pending state
                 if (pendingLocalSpeaking == isSpeaking) {
                     delayedLocalSpeaking = isSpeaking
-                    
-                    // Load the local user avatar when speaking starts
-                    if (isSpeaking) {
-                        val myId = tsClient.clientId
-                        val localUser = tsClient.users.value.find { it.id == myId }
-                        val localUid = localUser?.uid
-                        if (!localUid.isNullOrEmpty()) {
-                            serviceScope.launch(Dispatchers.IO) {
-                                avatarCache.loadAvatar(localUid, tsClient)
-                                val avatar = avatarCache.getAvatar(localUid)
-                                withContext(Dispatchers.Main) {
-                                    if (overlayActiveSpeakerId == myId) {
-                                        overlayActiveSpeakerAvatar = avatar
-                                    }
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }.launchIn(serviceScope)
-        
-        // Load only while the overlay is visible. Never start another batch
-        // while a slow download from the previous batch is still running.
-        serviceScope.launch {
-            while (isActive) {
-                delay(30_000L)
-                if (overlayView == null) continue
-                val channel = currentChannelId() ?: continue
-                for (user in tsClient.users.value) {
-                    if (!isActive || overlayView == null || channel != currentChannelId()) break
-                    if (user.channelId == channel) user.uid?.let { avatarCache.loadAvatar(it, tsClient) }
-                }
-            }
-        }
 
         startMicWatchdog()
         startConnectionWatchdog()
@@ -1488,6 +1441,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             setContent {
                 val channels by tsClient.channels.collectAsStateWithLifecycle()
                 val users by tsClient.users.collectAsStateWithLifecycle()
+                val avatars by avatarCache.avatars.collectAsStateWithLifecycle()
                 val serverInfo by tsClient.serverInfo.collectAsStateWithLifecycle()
                 val isMicMuted by audioBridge.isMuted.collectAsStateWithLifecycle()
                 val isOutputMuted by audioBridge.isOutputMuted.collectAsStateWithLifecycle()
@@ -1506,6 +1460,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                     CompositionLocalProvider(LocalContext provides strings) {
                         FloatingOverlay(
                             state = overlayState(
+                                avatars = avatars,
                                 channels = channels,
                                 users = users,
                                 serverName = serverInfo?.name,
@@ -1620,6 +1575,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
 
     /** One snapshot of everything the window draws. */
     private fun overlayState(
+        avatars: Map<String, ImageBitmap>,
         channels: List<Channel>,
         users: List<User>,
         serverName: String?,
@@ -1647,7 +1603,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                     FloatingOverlayMember(
                         id = user.id,
                         nickname = user.nickname,
-                        avatar = user.uid?.takeIf { it.isNotEmpty() }?.let { avatarCache.getAvatar(it) },
+                        avatar = user.uid?.takeIf { it.isNotEmpty() }?.let { avatars[it] },
                         speaking = if (user.id == myId) localSpeaking else user.id == speakerId,
                         micMuted = user.isInputMuted,
                         outputMuted = user.isOutputMuted,
@@ -1655,8 +1611,8 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                 },
             channels = channels.map { FloatingOverlayChannel(it.id, it.name, it.hasPassword) },
             currentChannelId = myChannelId,
-            localAvatar = myUser?.uid?.takeIf { it.isNotEmpty() }?.let { avatarCache.getAvatar(it) },
-            speakingAvatar = overlayActiveSpeakerAvatar,
+            localAvatar = myUser?.uid?.takeIf { it.isNotEmpty() }?.let { avatars[it] },
+            speakingAvatar = users.find { it.id == speakerId }?.uid?.let { avatars[it] },
             speakingIsLocal = speakerId != null && speakerId == myId,
             localSpeaking = localSpeaking,
             remoteSpeaking = speakerId != null && speakerId != myId,

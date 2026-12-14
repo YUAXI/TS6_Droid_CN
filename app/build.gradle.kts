@@ -14,8 +14,8 @@ android {
         applicationId = "com.yuaxi.ts6droid.cn"
         minSdk = 29
         targetSdk = 35
-        versionCode = 15
-        versionName = "2.1.10-Han"
+        versionCode = 16
+        versionName = "2.2.0-Han"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -147,6 +147,8 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
+    implementation(libs.okhttp)
+    implementation(libs.jsoup)
     implementation(libs.mikepenz.markdown.m3)
     debugImplementation(libs.androidx.ui.tooling)
 

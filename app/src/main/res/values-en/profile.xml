@@ -1,0 +1,14 @@
+<resources>
+    <string name="avatar_change">Change avatar</string>
+    <string name="avatar_pending">Uploading…</string>
+    <string name="avatar_uploaded">Avatar uploaded</string>
+    <string name="avatar_failed">Upload failed. Check the image and server permissions.</string>
+    <string name="server_emblem">Server icon</string>
+    <string name="emblem_auto">Automatic</string>
+    <string name="emblem_orbit">Orbit</string>
+    <string name="emblem_arcade">Arcade</string>
+    <string name="emblem_forest">Forest</string>
+    <string name="emblem_camp">Ember</string>
+    <string name="emblem_paws">Paws</string>
+    <string name="emblem_sail">Sail</string>
+</resources>

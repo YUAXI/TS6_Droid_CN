@@ -1,6 +1,11 @@
 package dev.tsdroid.ui.component
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.tsdroid.ui.theme.LocalAppearance
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -138,6 +143,16 @@ fun GlassDialog(
 }
 
 @Composable
+private fun rememberEntrance(): Animatable<Float, androidx.compose.animation.core.AnimationVector1D> {
+    val reduced = LocalAppearance.current.reducedMotion
+    val progress = remember(reduced) { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(progress) {
+        if (!reduced) progress.animateTo(1f, tween(210))
+    }
+    return progress
+}
+
+@Composable
 private fun GlassDialogPanel(
     onDismissRequest: () -> Unit,
     title: String,
@@ -149,12 +164,14 @@ private fun GlassDialogPanel(
     confirmButton: @Composable () -> Unit,
 ) {
     // Without this a dialog the user cannot dismiss with the back gesture is a trap.
+    val entrance = rememberEntrance()
     BackHandler(enabled = true) { onDismissRequest() }
 
     Box(modifier = modifier.fillMaxSize().zIndex(zIndex)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer { alpha = entrance.value }
                 .background(Color.Black.copy(alpha = 0.42f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -166,7 +183,12 @@ private fun GlassDialogPanel(
             modifier = Modifier
                 .align(Alignment.Center)
                 .padding(horizontal = 24.dp)
-                .widthIn(max = 420.dp),
+                .widthIn(max = 420.dp)
+                .graphicsLayer {
+                    alpha = entrance.value
+                    scaleX = .94f + .06f * entrance.value
+                    scaleY = scaleX
+                },
             shape = shape,
             elevation = 10.dp,
             contentPadding = PaddingValues(0.dp),
@@ -219,6 +241,7 @@ private fun GlassBottomSheetPanel(
     zIndex: Float,
     body: @Composable ColumnScope.() -> Unit,
 ) {
+    val entrance = rememberEntrance()
     BackHandler(enabled = true) { onDismissRequest() }
 
     // Drag-to-dismiss. The offset is plain state while the finger is down (the sheet has to track
@@ -230,6 +253,7 @@ private fun GlassBottomSheetPanel(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .graphicsLayer { alpha = entrance.value }
                 .background(Color.Black.copy(alpha = 0.42f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -241,6 +265,10 @@ private fun GlassBottomSheetPanel(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .graphicsLayer {
+                    alpha = entrance.value
+                    translationY = (1f - entrance.value) * size.height * .24f
+                }
                 .offset { IntOffset(0, dragOffset.roundToInt()) }
                 .draggable(
                     orientation = Orientation.Vertical,

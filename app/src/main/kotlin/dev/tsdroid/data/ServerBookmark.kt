@@ -8,4 +8,5 @@ data class ServerBookmark(
     val channel: String? = null,
     val serverName: String? = null,
     val iconId: Long = 0,
+    val emblem: String? = null,
 )

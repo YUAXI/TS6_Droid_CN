@@ -1,0 +1,17 @@
+<resources>
+    <string name="chat_today">Aujourd’hui</string>
+    <string name="chat_background">Fond de discussion</string>
+    <string name="pattern_breeze">Brise</string>
+    <string name="pattern_cosmos">Galaxie</string>
+    <string name="pattern_ocean">Océan</string>
+    <string name="pattern_forest">Forêt</string>
+    <string name="pattern_cafe">Café</string>
+    <string name="pattern_plain">Sans motif</string>
+    <string name="chat_quote">Citer</string>
+    <string name="chat_emoji">Émojis</string>
+    <string name="chat_copy_link">Copier le lien</string>
+    <string name="received_previews">Aperçu automatique des liens reçus</string>
+    <string name="preview_privacy">Les pages envoyées sont prévisualisées automatiquement. Les aperçus et images contactent directement les sites concernés.</string>
+    <string name="preview_show">Afficher le résumé</string>
+    <string name="preview_retry">Échec du chargement · Réessayer</string>
+</resources>

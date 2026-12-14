@@ -1,0 +1,17 @@
+<resources>
+    <string name="chat_today">今天</string>
+    <string name="chat_background">聊天背景</string>
+    <string name="pattern_breeze">薄荷微风</string>
+    <string name="pattern_cosmos">星际漫游</string>
+    <string name="pattern_ocean">海岛假日</string>
+    <string name="pattern_forest">森林露营</string>
+    <string name="pattern_cafe">午后咖啡</string>
+    <string name="pattern_plain">无涂鸦</string>
+    <string name="chat_quote">引用回复</string>
+    <string name="chat_emoji">表情</string>
+    <string name="chat_copy_link">复制链接</string>
+    <string name="received_previews">自动预览收到的网页</string>
+    <string name="preview_privacy">发送网页后自动显示介绍。加载网页介绍、视频封面和图片时，手机会直接访问相关网站。</string>
+    <string name="preview_show">查看网页介绍</string>
+    <string name="preview_retry">加载失败，点击重试</string>
+</resources>

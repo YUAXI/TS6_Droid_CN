@@ -1,0 +1,14 @@
+<resources>
+    <string name="avatar_change">Changer la photo</string>
+    <string name="avatar_pending">Envoi…</string>
+    <string name="avatar_uploaded">Avatar envoyé</string>
+    <string name="avatar_failed">Échec. Vérifiez les droits et la taille de la photo.</string>
+    <string name="server_emblem">Icône du serveur</string>
+    <string name="emblem_auto">Automatique</string>
+    <string name="emblem_orbit">Orbite</string>
+    <string name="emblem_arcade">Arcade</string>
+    <string name="emblem_forest">Forêt</string>
+    <string name="emblem_camp">Flamme</string>
+    <string name="emblem_paws">Pattes</string>
+    <string name="emblem_sail">Voilier</string>
+</resources>

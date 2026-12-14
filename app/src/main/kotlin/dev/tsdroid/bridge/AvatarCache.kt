@@ -2,40 +2,112 @@ package dev.tsdroid.bridge
 
 import android.graphics.BitmapFactory
 import android.util.Base64
-import android.util.Log
-import java.net.URLEncoder
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import dev.tslib.User
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
+import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-class AvatarCache(private val cacheDir: File) {
+// TeamSpeak uses an MD5 content identifier, not a credential.
+internal fun avatarDigest(bytes: ByteArray): String =
+    MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it) }
 
-    companion object {
-        private const val TAG = "AvatarCache"
-        private const val MAX_RETRIES = 5
-    }
+/** Session-owned cache. Reconcile versions on Main and do all decoding and transfers on IO. */
+class AvatarCache(cacheDir: File) {
+    private val directory = File(cacheDir, "avatar-content")
+    private val images = MutableStateFlow<Map<String, ImageBitmap>>(emptyMap())
+    val avatars = images.asStateFlow()
+    private val versions = mutableMapOf<String, String>()
+    private val pending = mutableSetOf<String>()
+    private val transfers = Semaphore(3)
 
-    private val memoryCache = ConcurrentHashMap<String, ImageBitmap>()
-    private val loading = ConcurrentHashMap<String, Boolean>()
-    private val failedAttempts = ConcurrentHashMap<String, Int>()
-    private val avatarsDir = File(cacheDir, "avatars").also { it.mkdirs() }
-
-    fun getAvatar(uid: String): ImageBitmap? = memoryCache[uid]
-
-    fun hasNoAvatar(uid: String): Boolean = (failedAttempts[uid] ?: 0) >= MAX_RETRIES
-
-    /** Clear memory cache for specific UIDs so next loadAvatar forces re-download */
-    fun clearMemoryCache(vararg uids: String) {
-        for (uid in uids) {
-            memoryCache.remove(uid)
-            loading.remove(uid)
-            failedAttempts.remove(uid)
+    fun sync(users: List<User>, client: TsClient, scope: CoroutineScope) {
+        val active = mutableSetOf<String>()
+        for (user in users) {
+            val uid = user.uid?.takeIf { it.isNotBlank() && !user.isQuery } ?: continue
+            val version = user.avatarId?.lowercase()?.takeIf { it.isNotBlank() && it != "0" } ?: continue
+            active.add(uid)
+            if (versions.put(uid, version) == version) continue
+            if (!pending.add(uid)) continue
+            scope.launch {
+                try {
+                    // Serialize requests for the same remote path, including rapid avatar changes.
+                    while (true) {
+                        val expected = versions[uid] ?: break
+                        var image: ImageBitmap? = null
+                        for (wait in listOf(0L, 700L, 2500L, 10000L)) {
+                            delay(wait)
+                            if (versions[uid] != expected) break
+                            image = transfers.withPermit {
+                                if (versions[uid] == expected) load(uid, expected, client) else null
+                            }
+                            if (image != null) break
+                        }
+                        if (versions[uid] != expected) continue
+                        if (image != null) images.value = images.value + (uid to image)
+                        else images.value = images.value - uid
+                        break
+                    }
+                } finally {
+                    pending.remove(uid)
+                }
+            }
         }
-        Log.d(TAG, "Cleared memory cache for ${uids.size} UID(s)")
+        val removed = versions.keys - active
+        if (removed.isNotEmpty()) {
+            versions.keys.removeAll(removed)
+            images.value = images.value - removed
+        }
     }
+
+    private suspend fun load(uid: String, version: String, client: TsClient): ImageBitmap? =
+        withContext(Dispatchers.IO) {
+            val hash = version.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
+            val disk = hash?.let { File(directory, it) }
+            val cached = runCatching { disk?.takeIf { it.length() in 1..MAX_BYTES }?.readBytes() }.getOrNull()
+            if (cached != null && avatarDigest(cached) == hash) {
+                decode(cached)?.let { return@withContext it }
+            }
+            val path = runCatching { uidToAvatarPath(uid) }.getOrNull() ?: return@withContext null
+            val bytes = client.downloadFile(0L, path) ?: return@withContext null
+            if (bytes.size.toLong() !in 1..MAX_BYTES || (hash != null && avatarDigest(bytes) != hash)) {
+                return@withContext null
+            }
+            val image = decode(bytes) ?: return@withContext null
+            if (disk != null) runCatching {
+                directory.mkdirs()
+                disk.writeBytes(bytes)
+            }
+            image
+        }
+
+    /** Seed the exact version we just uploaded, before publishing its digest. */
+    suspend fun seed(bytes: ByteArray, digest: String) = withContext(Dispatchers.IO) {
+        runCatching { directory.mkdirs(); File(directory, digest).writeBytes(bytes) }
+        Unit
+    }
+
+    private fun decode(bytes: ByteArray): ImageBitmap? {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return null
+        while (maxOf(opts.outWidth, opts.outHeight) / opts.inSampleSize.coerceAtLeast(1) > 512) {
+            opts.inSampleSize = opts.inSampleSize.coerceAtLeast(1) * 2
+        }
+        opts.inJustDecodeBounds = false
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+    }
+
+    private companion object { const val MAX_BYTES = 4L * 1024 * 1024 }
 
     /**
      * Convert a TS3 base64 UID to the avatar file path used by the server.
@@ -52,72 +124,5 @@ class AvatarCache(private val cacheDir: File) {
             sb.append(('a' + (unsigned and 0x0F)))
         }
         return "/avatar_$sb"
-    }
-
-    suspend fun loadAvatar(uid: String, tsClient: TsClient) {
-        if (uid.isEmpty()) return
-        if (memoryCache.containsKey(uid)) return
-        if (hasNoAvatar(uid)) return
-        if (loading.putIfAbsent(uid, true) != null) return
-
-        try {
-            // Disk I/O and the JNI download must not run on the caller's
-            // (main) dispatcher — both call sites collect from the UI side
-            withContext(Dispatchers.IO) {
-                // UID contains / and = which are invalid in filenames — URL-encode for disk cache
-                val safeFileName = URLEncoder.encode(uid, "UTF-8")
-                val diskFile = File(avatarsDir, safeFileName)
-                var bytes: ByteArray? = null
-                var fromDisk = false
-
-                // Try disk cache first
-                if (diskFile.exists() && diskFile.length() > 0) {
-                    bytes = diskFile.readBytes()
-                    fromDisk = true
-                    Log.d(TAG, "Read avatar from disk for $uid (${bytes.size} bytes)")
-                }
-
-                // Try decoding if we have disk data
-                if (fromDisk && bytes != null) {
-                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bitmap != null) {
-                        memoryCache[uid] = bitmap.asImageBitmap()
-                        Log.d(TAG, "Loaded avatar from disk cache for $uid")
-                        return@withContext
-                    }
-                    Log.w(TAG, "Corrupt avatar on disk for $uid, deleting and re-downloading")
-                    diskFile.delete()
-                    bytes = null
-                }
-
-                // Download from server using UID-based path
-                val path = uidToAvatarPath(uid)
-                Log.d(TAG, "Downloading avatar for $uid at path $path")
-                bytes = tsClient.downloadFile(0L, path)
-
-                if (bytes == null || bytes.isEmpty()) {
-                    Log.w(TAG, "Download returned empty/null for $uid (attempt ${(failedAttempts[uid] ?: 0) + 1}/$MAX_RETRIES)")
-                    failedAttempts.merge(uid, 1, Integer::sum)
-                    return@withContext
-                }
-
-                Log.d(TAG, "Downloaded avatar for $uid: ${bytes.size} bytes")
-
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                if (bitmap != null) {
-                    diskFile.writeBytes(bytes)
-                    memoryCache[uid] = bitmap.asImageBitmap()
-                    Log.i(TAG, "Avatar loaded for $uid")
-                } else {
-                    Log.w(TAG, "Failed to decode downloaded avatar for $uid (${bytes.size} bytes)")
-                    failedAttempts.merge(uid, 1, Integer::sum)
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to load avatar for $uid", e)
-            failedAttempts.merge(uid, 1, Integer::sum)
-        } finally {
-            loading.remove(uid)
-        }
     }
 }

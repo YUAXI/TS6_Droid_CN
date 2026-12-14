@@ -479,11 +479,13 @@ class TsClient {
     private fun refreshState() {
         val c = client ?: return
         try {
-            _channels.value = c.channels?.filterNotNull() ?: emptyList()
-            // This runs every 500 ms, including while the display is off.
-            _users.value = c.users?.filterNotNull() ?: emptyList()
-            _serverInfo.value = c.serverInfo
             cachedClientId = c.clientId
+            val channels = c.channels?.filterNotNull().orEmpty()
+            val users = c.users?.filterNotNull().orEmpty()
+            val server = c.serverInfo
+            if (!_channels.value.sameSnapshot(channels, Channel::sameChannel)) _channels.value = channels
+            if (!_users.value.sameSnapshot(users, User::sameMember)) _users.value = users
+            if (server == null || _serverInfo.value?.sameServer(server) != true) _serverInfo.value = server
             val current = _users.value.find { it.id == cachedClientId }?.channelId
             val prompt = passwordGate.promptAfterRefresh(current, SystemClock.elapsedRealtime()) { id ->
                 _channels.value.find { it.id == id }?.hasPassword
@@ -972,6 +974,20 @@ class TsClient {
             Log.w(TAG, "parseFileEntries failed", e)
             emptyList()
         }
+    }
+
+    suspend fun uploadAvatar(uid: String, bytes: ByteArray, cache: AvatarCache): Boolean = withContext(nativeDispatcher) {
+        val session = client ?: return@withContext false
+        if (_users.value.none { it.id == cachedClientId && it.uid == uid }) return@withContext false
+        if (!uploadFile(0L, "/avatar", bytes)) return@withContext false
+        val digest = avatarDigest(bytes)
+        cache.seed(bytes, digest)
+        awaitClientUpdateSlot()
+        if (client !== session || !session.isConnected) return@withContext false
+        session.setAvatarHash(digest)
+        lastClientUpdateAt = SystemClock.elapsedRealtime()
+        refreshState()
+        true
     }
 
     suspend fun uploadFile(channelId: Long, path: String, data: ByteArray, overwrite: Boolean = true): Boolean {

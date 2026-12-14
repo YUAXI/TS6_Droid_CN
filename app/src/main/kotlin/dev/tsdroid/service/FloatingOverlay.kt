@@ -63,7 +63,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -71,7 +70,11 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onLongClick
+import dev.tsdroid.ui.component.copyChatText
+import dev.tsdroid.ui.component.rememberVoiceHaptics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -316,7 +319,7 @@ private fun CollapsedBubble(
     val micClosed by rememberUpdatedState(state.micMuted)
     val latestTalkStart by rememberUpdatedState(onTalkStart)
     val latestTalkStop by rememberUpdatedState(onTalkStop)
-    val haptics = LocalHapticFeedback.current
+    val vibrateOnPress = rememberVoiceHaptics()
 
     // The live ring breathes so a hold is obvious even in silence. It only animates while the hold
     // is open: the bubble sits on screen for hours and must not tick away in the background.
@@ -383,7 +386,7 @@ private fun CollapsedBubble(
                     suppressClick = true
                     holdOwnsBubble = true
                     // In the hand, not on the screen: the fastest possible "you are live".
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    vibrateOnPress()
                     latestTalkStart()
                     try {
                         val escape = awaitHoldEnd(down)
@@ -868,13 +871,19 @@ private fun SegmentChip(
 
 @Composable
 private fun MessagesList(messages: List<OverlayMessage>) {
+    val context = LocalContext.current
     if (messages.isEmpty()) {
         EmptyHint(stringResource(R.string.floating_overlay_no_messages))
         return
     }
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = ListMaxHeight)) {
         items(messages) { message ->
-            Column(Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) {
+            val label = stringResource(R.string.common_copy)
+            val copy = { copyChatText(context, message.text, message.privateChat) }
+            Column(Modifier.fillMaxWidth()
+                .semantics { onLongClick(label) { copy(); true } }
+                .pointerInput(message) { detectTapGestures(onLongPress = { copy() }) }
+                .padding(horizontal = 12.dp, vertical = 5.dp)) {
                 val target = stringResource(if (message.privateChat) R.string.tab_private else R.string.tab_channel)
                 Text(
                     text = "$target · ${message.sender}",
@@ -1234,6 +1243,7 @@ private fun HoldActionButton(
     val active = holds || pressed
     // The gesture handler is created once; read the newest callbacks through
     // these references so a recomposition with new lambdas still takes effect.
+    val vibrateOnPress = rememberVoiceHaptics()
     val latestHold by rememberUpdatedState(onHold)
     val latestRelease by rememberUpdatedState(onRelease)
     Surface(
@@ -1244,10 +1254,14 @@ private fun HoldActionButton(
                 detectTapGestures(
                     onPress = {
                         pressed = true
-                        latestHold()
-                        tryAwaitRelease()
-                        latestRelease()
-                        pressed = false
+                        try {
+                            if (WhisperManager.canHold) vibrateOnPress()
+                            latestHold()
+                            tryAwaitRelease()
+                        } finally {
+                            latestRelease()
+                            pressed = false
+                        }
                     },
                 )
             },

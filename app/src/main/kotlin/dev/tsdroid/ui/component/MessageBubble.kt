@@ -1,6 +1,8 @@
 package dev.tsdroid.ui.component
 
 import android.content.Intent
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ImageBitmap
 import android.graphics.Typeface
 import android.text.Html
 import android.text.style.StrikethroughSpan
@@ -10,6 +12,8 @@ import android.text.style.URLSpan
 import android.webkit.MimeTypeMap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,12 +23,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -38,8 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -51,9 +60,12 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
+import dev.tsdroid.data.ChatLinkParser
+import okhttp3.HttpUrl
 import dev.tsdroid.han.R
+import dev.tsdroid.ui.theme.LocalNightMode
 import dev.tsdroid.viewmodel.ChatMessage
 import dev.tsdroid.viewmodel.DownloadState
 import dev.tsdroid.viewmodel.FileAttachment
@@ -71,172 +83,148 @@ import kotlinx.coroutines.flow.StateFlow
  */
 private val BubbleMaxWidth = 300.dp
 
-// Match BBCode [img]URL[/img]
-private val IMG_BBCODE = Regex("""\[img](.*?)\[/img]""", RegexOption.IGNORE_CASE)
-// Match HTML <img src="URL"> or <img src='URL'>
-private val IMG_HTML = Regex("""<img\s+[^>]*src=["']([^"']+)["'][^>]*/?>""", RegexOption.IGNORE_CASE)
-// Match standalone image URLs (common extensions)
-private val IMG_URL = Regex("""(?<!\S)(https?://\S+\.(?:png|jpe?g|gif|webp|bmp|svg))(?!\S)""", RegexOption.IGNORE_CASE)
-// Match bare URLs (not wrapped in BBCode [url])
-private val URL_REGEX = Regex("""https?://\S+""")
-
-// YouTube video ID extraction patterns
-private val YOUTUBE_PATTERNS = listOf(
-    Regex("""(?:https?://)?(?:www\.)?youtube\.com/watch\?.*?v=([a-zA-Z0-9_-]{11})"""),
-    Regex("""(?:https?://)?youtu\.be/([a-zA-Z0-9_-]{11})"""),
-    Regex("""(?:https?://)?(?:www\.)?youtube\.com/shorts/([a-zA-Z0-9_-]{11})"""),
-    Regex("""(?:https?://)?(?:www\.)?youtube\.com/embed/([a-zA-Z0-9_-]{11})"""),
-    Regex("""(?:https?://)?(?:www\.)?youtube\.com/live/([a-zA-Z0-9_-]{11})"""),
-)
-// Dailymotion video ID extraction patterns
-private val DAILYMOTION_PATTERNS = listOf(
-    Regex("""(?:https?://)?(?:www\.)?dailymotion\.com/video/([a-zA-Z0-9]+)"""),
-    Regex("""(?:https?://)?dai\.ly/([a-zA-Z0-9]+)"""),
-)
-
-private fun extractThumbnailUrl(url: String): String? {
-    for (pattern in YOUTUBE_PATTERNS) {
-        pattern.find(url)?.groupValues?.get(1)?.let { id ->
-            return "https://img.youtube.com/vi/$id/hqdefault.jpg"
-        }
-    }
-    for (pattern in DAILYMOTION_PATTERNS) {
-        pattern.find(url)?.groupValues?.get(1)?.let { id ->
-            return "https://www.dailymotion.com/thumbnail/video/$id"
-        }
-    }
-    return null
-}
-
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubble(
     message: ChatMessage,
+    avatar: ImageBitmap? = null,
+    onQuote: ((String) -> Unit)? = null,
+    receivedPreviews: Boolean = false,
     showLinkThumbnails: Boolean = false,
-    autoLoadImages: Boolean = true,
+    autoLoadImages: Boolean = false,
     onDownload: ((FileAttachment) -> StateFlow<DownloadState>)? = null,
     modifier: Modifier = Modifier,
 ) {
     val isMe = message.isMe
     val timeFormat = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-    val linkColor = MaterialTheme.colorScheme.primary
-    // Inline code used to paint an opaque `surfaceContainerHighest` chip; over glass that is a
-    // light slab behind text the glass has already coloured, so it becomes a neutral wash.
-    val codeBackground = LocalContentColor.current.copy(alpha = 0.14f)
-    val parsed = remember(message.text, linkColor, codeBackground, showLinkThumbnails) {
-        parseMessage(message.text, linkColor, codeBackground, showLinkThumbnails)
+    val scheme = MaterialTheme.colorScheme
+    val night = LocalNightMode.current
+    val context = LocalContext.current
+    val (quote, body) = remember(message.text) { splitChatQuote(message.text) }
+    val codeBackground = scheme.onSurface.copy(alpha = .12f)
+    val parsed = remember(body, scheme.primary, codeBackground, showLinkThumbnails) {
+        parseMessage(body, scheme.primary, codeBackground, showLinkThumbnails)
     }
-    val bubbleTint = if (isMe) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceVariant
-
-    // A chat bubble hugs its text and sits on its sender's side.
-    //
-    // It used to be `fillMaxWidth()` with a fixed 48dp indent on one side: a two-character message
-    // then printed a screen-wide band — the glass card *plus* the side tint inside it, the "two
-    // layers" — and the sender's own text still started at the left edge, so it read like the other
-    // party's message. Content that is genuinely wide (attachments, images) still fills the bubble.
-    Box(
-        modifier = modifier.fillMaxWidth(),
-        contentAlignment = if (isMe) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
-        AppCard(
-            modifier = Modifier.widthIn(max = BubbleMaxWidth),
-            shape = RoundedCornerShape(
-                topStart = if (isMe) 18.dp else 5.dp,
-                topEnd = if (isMe) 5.dp else 18.dp,
-                bottomEnd = 18.dp, bottomStart = 18.dp,
-            ),
-            elevation = 1.dp,
-        ) {
-            Column(
-                modifier = Modifier
-                    // The side tint still carries the meaning ("mine" vs "theirs"), but as a thin
-                    // translucent wash over the glass instead of an opaque container fill.
-                    .background(bubbleTint.copy(alpha = if (isMe) .85f else .25f))
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-            ) {
+    val content = message.fileAttachment?.fileName ?: if (parsed.imageUrls.isNotEmpty()) body
+        else parsed.text.text.ifBlank { body }
+    val time = timeFormat.format(Date(message.timestamp))
+    val textOnly = message.fileAttachment == null && parsed.text.isNotBlank() &&
+        parsed.imageUrls.isEmpty() && parsed.pages.isEmpty()
+    val copy = {
+        copyChatText(context, if (quote == null) content else "› $quote\n$content", message.isPrivate)
+    }
+    var actions by remember(message) { mutableStateOf(false) }
+    val bubble = if (!isMe) scheme.surfaceContainer else if (night) Color(0xFF24505B) else Color(0xFFDDFBCF)
+    val shape = RoundedCornerShape(topStart = 17.dp, topEnd = 17.dp,
+        bottomStart = if (isMe) 17.dp else 4.dp, bottomEnd = if (isMe) 4.dp else 17.dp)
+    val nameColor = if (message.sender.hashCode() % 2 == 0) scheme.primary
+        else if (night) Color(0xFF7AE1CB) else Color(0xFF08705B)
+    Row(modifier.fillMaxWidth().padding(start = if (isMe) 36.dp else 0.dp, end = if (isMe) 0.dp else 22.dp),
+        horizontalArrangement = if (isMe) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Bottom) {
+        if (!isMe && avatar != null) {
+            ChatAvatar(avatar)
+            Spacer(Modifier.width(6.dp))
+        } else if (!isMe) {
+            val name = message.sender.trim().ifEmpty { "?" }
+            Box(Modifier.size(32.dp).background(nameColor, CircleShape), contentAlignment = Alignment.Center) {
+                Text(name.substring(0, name.offsetByCodePoints(0, 1)), color = scheme.surfaceContainer,
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+        Box(Modifier.weight(1f, fill = false).widthIn(max = BubbleMaxWidth)) {
+            Column(Modifier.shadow(1.dp, shape).background(bubble, shape).clip(shape)
+                .combinedClickable(onClick = { actions = true },
+                    onLongClickLabel = stringResource(R.string.common_copy), onLongClick = copy)
+                .padding(horizontal = 11.dp, vertical = 6.dp)) {
                 if (!isMe) {
-                    Text(
-                        text = message.sender,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    Text(message.sender, style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold, color = nameColor)
                 }
+                if (quote != null) QuoteStrip(quote, Modifier.padding(bottom = 4.dp))
 
                 if (message.fileAttachment != null) {
                     FileAttachmentCard(message.fileAttachment, onDownload, autoLoadImages)
                 } else {
-                    // Text content
-                    if (parsed.text.isNotBlank()) {
+                    if (textOnly) {
+                        TimedText(parsed.text, time)
+                    } else if (parsed.text.isNotBlank()) {
                         Text(
                             text = parsed.text,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                            color = scheme.onSurface,
                         )
                     }
 
-                    // Video thumbnails
-                    for (thumbUrl in parsed.thumbnailUrls) {
-                        AsyncImage(
-                            model = thumbUrl,
-                            contentDescription = null,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp)
-                                .clip(RoundedCornerShape(8.dp)),
-                            contentScale = ContentScale.FillWidth,
-                        )
+                    for ((index, url) in parsed.imageUrls.withIndex()) {
+                        RemoteChatImage(url, autoLoadImages && index < 4)
                     }
-
-                    // Inline images are remote fetches: they obey the
-                    // auto-load setting, and stay one tap away when it is off
-                    // so a chat message can never silently leak the user's IP
-                    // to a server the sender chose.
-                    if (parsed.imageUrls.isNotEmpty()) {
-                        var loadInlineImages by remember(message.text) { mutableStateOf(false) }
-                        if (autoLoadImages || loadInlineImages) {
-                            for (imageUrl in parsed.imageUrls) {
-                                AsyncImage(
-                                    model = imageUrl,
-                                    contentDescription = stringResource(R.string.image),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp)
-                                        .clip(RoundedCornerShape(8.dp)),
-                                    contentScale = ContentScale.FillWidth,
-                                )
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .padding(top = 4.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { loadInlineImages = true }
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Default.Image,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = stringResource(R.string.tap_to_load_images),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
+                    for (page in parsed.pages) {
+                        LinkCard(page, automatic = message.isMe || receivedPreviews || ChatLinkParser.isVideo(page),
+                            autoLoadImages = autoLoadImages)
                     }
                 }
 
-                Text(
-                    text = timeFormat.format(Date(message.timestamp)),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = LocalContentColor.current.copy(alpha = 0.7f),
-                )
+                if (!textOnly) TimeLabel(time, Modifier.align(Alignment.End))
             }
+            DropdownMenu(expanded = actions, onDismissRequest = { actions = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.common_copy)) }, onClick = {
+                    actions = false
+                    copy()
+                })
+                val link = parsed.text.getLinkAnnotations(0, parsed.text.length)
+                    .mapNotNull { (it.item as? LinkAnnotation.Url)?.url }.singleOrNull()
+                if (link != null && link != content) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.chat_copy_link)) }, onClick = {
+                        actions = false
+                        copyChatText(context, link, message.isPrivate)
+                    })
+                }
+                if (onQuote != null) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.chat_quote)) }, onClick = {
+                        actions = false
+                        onQuote(chatQuote(message.sender, content))
+                    })
+                }
+            }
+        }
+        if (isMe && avatar != null) {
+            Spacer(Modifier.width(6.dp))
+            ChatAvatar(avatar)
+        }
+    }
+}
+
+@Composable
+private fun ChatAvatar(avatar: ImageBitmap) {
+    Image(avatar, null, Modifier.size(32.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+}
+
+@Composable
+private fun TimeLabel(time: String, modifier: Modifier = Modifier) {
+    Text(time, modifier, style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = .66f))
+}
+
+// Reserve a separate line only when the message and timestamp cannot fit side by side.
+@Composable
+private fun TimedText(text: AnnotatedString, time: String) {
+    Layout(content = {
+        Text(text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+            color = MaterialTheme.colorScheme.onSurface)
+        TimeLabel(time)
+    }) { children, constraints ->
+        val body = children[0].measure(constraints)
+        val stamp = children[1].measure(constraints)
+        val combined = body.width + 9.dp.roundToPx() + stamp.width
+        val inline = combined <= constraints.maxWidth
+        val width = if (inline) combined else maxOf(body.width, stamp.width)
+        val height = if (inline) maxOf(body.height, stamp.height) else body.height + stamp.height
+        layout(width, height) {
+            body.placeRelative(0, 0)
+            stamp.placeRelative(width - stamp.width, height - stamp.height)
         }
     }
 }
@@ -244,21 +232,21 @@ fun MessageBubble(
 private data class ParsedMessage(
     val text: AnnotatedString,
     val imageUrls: List<String>,
-    val thumbnailUrls: List<String> = emptyList(),
+    val pages: List<HttpUrl>,
 )
 
 @Composable
 private fun FileAttachmentCard(
     attachment: FileAttachment,
     onDownload: ((FileAttachment) -> StateFlow<DownloadState>)? = null,
-    autoLoadImages: Boolean = true,
+    autoLoadImages: Boolean = false,
 ) {
     val context = LocalContext.current
-    var downloadStateFlow by remember { mutableStateOf<StateFlow<DownloadState>?>(null) }
+    var downloadStateFlow by remember(attachment, autoLoadImages) { mutableStateOf<StateFlow<DownloadState>?>(null) }
     val downloadState = downloadStateFlow?.collectAsStateWithLifecycle()?.value ?: DownloadState.Idle
     // Only the bubble that started the download may auto-open the file;
     // other bubbles showing the same attachment share the state flow
-    var initiatedHere by remember { mutableStateOf(false) }
+    var initiatedHere by remember(attachment, autoLoadImages) { mutableStateOf(false) }
 
     // Auto-load images (served from disk cache if available)
     LaunchedEffect(attachment, autoLoadImages) {
@@ -299,7 +287,7 @@ private fun FileAttachmentCard(
             .padding(vertical = 4.dp)
             .then(
                 when {
-                    onDownload != null && downloadState is DownloadState.Idle ->
+                    onDownload != null && (downloadState is DownloadState.Idle || downloadState is DownloadState.Error) ->
                         Modifier.clickable {
                             initiatedHere = true
                             downloadStateFlow = onDownload(attachment)
@@ -368,7 +356,7 @@ private fun FileAttachmentCard(
                 }
                 is DownloadState.Error -> {
                     Text(
-                        text = downloadState.message,
+                        text = downloadState.message + " · " + stringResource(R.string.retry),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -409,19 +397,8 @@ private fun formatFileSize(context: android.content.Context, bytes: Long): Strin
 }
 
 private fun parseMessage(rawText: String, linkColor: Color, codeBackground: Color, showThumbnails: Boolean = false): ParsedMessage {
-    val imageUrls = mutableListOf<String>()
-
-    // Extract image URLs from all formats
-    IMG_BBCODE.findAll(rawText).forEach { imageUrls.add(it.groupValues[1]) }
-    IMG_HTML.findAll(rawText).forEach { imageUrls.add(it.groupValues[1]) }
-
-    // Remove [img] and <img> tags from text
-    var cleanText = IMG_BBCODE.replace(rawText, "")
-    cleanText = IMG_HTML.replace(cleanText, "")
-
-    // Extract standalone image URLs
-    IMG_URL.findAll(cleanText).forEach { imageUrls.add(it.groupValues[1]) }
-    cleanText = IMG_URL.replace(cleanText, "")
+    val links = ChatLinkParser.parse(rawText)
+    val cleanText = links.text
 
     // Convert remaining BBCode to annotated text with clickable links
     val displayText = try {
@@ -450,12 +427,14 @@ private fun parseMessage(rawText: String, linkColor: Color, codeBackground: Colo
         }
 
         // Detect bare URLs not already covered by a URLSpan
-        URL_REGEX.findAll(plainText).forEach { match ->
+        ChatLinkParser.bareUrl.findAll(plainText).forEach { match ->
             val alreadyCovered = linkRanges.any { lr ->
-                match.range.first >= lr.start && match.range.last < lr.end
+                match.range.first < lr.end && match.range.last >= lr.start
             }
             if (!alreadyCovered) {
-                linkRanges.add(LinkRange(match.range.first, match.range.last + 1, match.value))
+                val rawUrl = ChatLinkParser.trimEnd(match.value)
+                val url = ChatLinkParser.parseUrl(rawUrl) ?: return@forEach
+                linkRanges.add(LinkRange(match.range.first, match.range.first + rawUrl.length, url.toString()))
             }
         }
 
@@ -512,11 +491,7 @@ private fun parseMessage(rawText: String, linkColor: Color, codeBackground: Colo
         AnnotatedString(BBCode.strip(cleanText))
     }
 
-    val thumbnailUrls = if (showThumbnails) {
-        URL_REGEX.findAll(rawText).mapNotNull { extractThumbnailUrl(it.value) }.distinct().toList()
-    } else {
-        emptyList()
-    }
-
-    return ParsedMessage(displayText, imageUrls.distinct(), thumbnailUrls)
+    // Limit automatic lookups for pasted lists while leaving every text link clickable.
+    val pages = links.previewPages(showThumbnails)
+    return ParsedMessage(displayText, links.images, pages)
 }

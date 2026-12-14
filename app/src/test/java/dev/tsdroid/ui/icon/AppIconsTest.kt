@@ -15,7 +15,7 @@ class AppIconsTest {
             listOf(
                 Headset, Add, GroupChat, Profile, AddPerson, SelectedPerson, Identity, Overlay,
                 Palette, Tune, Chevron, Expand, Confirm, Close, Search, Edit, Trash, Folder,
-                Attach, Send, Upload, Download, Retry, Star, More,
+                Attach, Send, Upload, Download, Retry, Star, More, ReturnHome,
             )
         }
         for (icon in icons) {
