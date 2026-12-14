@@ -1,13 +1,10 @@
 package dev.tsdroid.ui.component
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,10 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.RadioButtonChecked
@@ -28,6 +21,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,10 +34,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.absoluteValue
 import dev.tsdroid.han.R
-import dev.tslib.User
 import dev.tsdroid.ui.icon.AppIcons
+import dev.tslib.User
+import kotlin.math.absoluteValue
 
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.IconButton
@@ -94,7 +89,9 @@ fun UserItem(
 
             Text(
                 text = user.nickname,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
                 color = when {
                     user.isTalking -> MaterialTheme.colorScheme.primary
@@ -103,6 +100,10 @@ fun UserItem(
                 },
             )
 
+            if (user.isTalking) {
+                Text(stringResource(R.string.state_live), style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            }
             // Detail status icons on the right
             if (user.isRecording) {
                 Icon(
@@ -128,15 +129,15 @@ fun UserItem(
             if (onToggleWhisper != null && !isSelf) {
                 IconButton(
                     onClick = onToggleWhisper,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(44.dp),
                 ) {
                     Icon(
-                        AppIcons.Whisper,
+                        if (isWhisperTarget) AppIcons.SelectedPerson else AppIcons.AddPerson,
                         contentDescription = stringResource(
                             if (isWhisperTarget) R.string.whisper_remove_target else R.string.whisper_add_target,
                         ),
-                        modifier = Modifier.size(16.dp),
-                        tint = if (isWhisperTarget) Color(0xFF4CAF50)
+                        modifier = Modifier.size(20.dp),
+                        tint = if (isWhisperTarget) MaterialTheme.colorScheme.tertiary
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                     )
                 }
@@ -146,7 +147,7 @@ fun UserItem(
             if (onToggleMute != null && !isSelf) {
                 IconButton(
                     onClick = onToggleMute,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
                         AppIcons.SpeakerOff,

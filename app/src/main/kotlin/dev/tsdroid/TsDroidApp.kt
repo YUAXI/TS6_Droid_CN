@@ -1,6 +1,8 @@
 package dev.tsdroid
 
 import android.app.Application
+import android.app.ActivityManager
+import android.os.Build
 import android.content.Context
 import android.util.Log
 import dev.tsdroid.data.SessionSnapshotStore
@@ -27,9 +29,8 @@ class TsDroidApp : Application() {
         const val CHANNEL_ID_CONNECTION_LEGACY = "ts_connection"
         const val CHANNEL_ID_POKE = "ts_poke"
 
-        /** Activities currently started — pokes only notify when none exist. */
-        private var startedActivities = 0
-        val isAppForeground: Boolean get() = startedActivities > 0
+        var isAppForeground = false
+            internal set
 
         init {
             System.loadLibrary("tslib_jni")
@@ -79,11 +80,19 @@ class TsDroidApp : Application() {
 
         // Keep-alive bookkeeping, off the main thread: if a session was supposed to be running when
         // this process started, the previous one was killed by the system rather than stopped by the
-        // user — which is what the settings screen reports back to them.
+        // user. Include the system exit reason in the in-app diagnostic log when available.
         CoroutineScope(Dispatchers.IO).launch {
             runCatching {
                 val snapshotExists = SessionSnapshotStore(applicationContext).exists()
                 KeepAliveStats(applicationContext).beginProcess(snapshotExists = snapshotExists)
+                if (snapshotExists && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val last = getSystemService(ActivityManager::class.java)
+                        .getHistoricalProcessExitReasons(packageName, 0, 1).firstOrNull()
+                    if (last != null) Log.i(
+                        "KeepAlive", "Previous process exit: reason=${last.reason}, " +
+                            "status=${last.status}, importance=${last.importance}, time=${last.timestamp}",
+                    )
+                }
             }.onFailure { Log.w("TsDroidApp", "Keep-alive bookkeeping failed", it) }
         }
     }

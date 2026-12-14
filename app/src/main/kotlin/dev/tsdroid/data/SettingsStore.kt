@@ -4,11 +4,17 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.tsdroid.bridge.MicMode
 import dev.tsdroid.bridge.VadGate
+import dev.tsdroid.service.KeepAliveScheduler
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -20,7 +26,6 @@ private val KEY_AUTO_LOAD_IMAGES = booleanPreferencesKey("auto_load_images")
 private val KEY_LANGUAGE = stringPreferencesKey("language")
 private val KEY_ENABLE_FLOATING_WINDOW = booleanPreferencesKey("enable_floating_window")
 private val KEY_KEEP_ALIVE = booleanPreferencesKey("keep_alive")
-private val KEY_ANIME_BACKGROUND = booleanPreferencesKey("anime_background")
 private val KEY_NOISE_SUPPRESSION = booleanPreferencesKey("noise_suppression")
 // Legacy key (this fork stored a plain PTT boolean before microphone modes
 // existed); kept only so pre-2.3 installs migrate to KEY_MIC_MODE.
@@ -29,7 +34,53 @@ private val KEY_PTT_MODE = booleanPreferencesKey("ptt_mode")
 private val KEY_MIC_MODE = stringPreferencesKey("mic_mode")
 private val KEY_VAD_THRESHOLD_DB = floatPreferencesKey("vad_threshold_db")
 
+data class Appearance(
+    val mode: Int = 0,
+    val accent: Int = 0,
+    val radius: Int = 23,
+    val liquid: Boolean = true,
+    val reducedMotion: Boolean = false,
+    val gradient: Boolean = true,
+    val overlayOpacity: Int = 95,
+    val startCollapsed: Boolean = true,
+)
+
+private val modeKey = intPreferencesKey("theme_mode")
+private val accentKey = intPreferencesKey("theme_accent")
+private val radiusKey = intPreferencesKey("theme_radius")
+private val glassKey = booleanPreferencesKey("theme_liquid")
+private val reducedKey = booleanPreferencesKey("theme_reduced")
+private val gradientKey = booleanPreferencesKey("theme_gradient")
+private val opacityKey = intPreferencesKey("overlay_opacity")
+private val collapsedKey = booleanPreferencesKey("overlay_collapsed")
+
 class SettingsStore(private val context: Context) {
+    val appearance = context.settingsDataStore.data.map { p ->
+        Appearance(
+            mode = (p[modeKey] ?: 0).coerceIn(0, 2),
+            accent = (p[accentKey] ?: 0).coerceIn(0, 3),
+            radius = (p[radiusKey] ?: 23).coerceIn(12, 30),
+            liquid = p[glassKey] ?: true,
+            reducedMotion = p[reducedKey] ?: false,
+            gradient = p[gradientKey] ?: true,
+            overlayOpacity = (p[opacityKey] ?: 95).coerceIn(45, 100),
+            startCollapsed = p[collapsedKey] ?: true,
+        )
+    }.distinctUntilChanged()
+
+    suspend fun setAppearance(value: Appearance) {
+        context.settingsDataStore.edit { p ->
+            p[modeKey] = value.mode
+            p[accentKey] = value.accent
+            p[radiusKey] = value.radius
+            p[glassKey] = value.liquid
+            p[reducedKey] = value.reducedMotion
+            p[gradientKey] = value.gradient
+            p[opacityKey] = value.overlayOpacity
+            p[collapsedKey] = value.startCollapsed
+        }
+    }
+
 
     val audioGain: Flow<Float> = context.settingsDataStore.data
         .map { it[KEY_AUDIO_GAIN] ?: 1.0f }
@@ -51,13 +102,6 @@ class SettingsStore(private val context: Context) {
 
     val enableFloatingWindow: Flow<Boolean> = context.settingsDataStore.data
         .map { it[KEY_ENABLE_FLOATING_WINDOW] ?: true }
-
-    /**
-     * Off by default: the app is a normal Material surface until the user asks for the wallpaper,
-     * which also keeps the first launch free of a network fetch for an image.
-     */
-    val animeBackground: Flow<Boolean> = context.settingsDataStore.data
-        .map { it[KEY_ANIME_BACKGROUND] ?: false }
 
     suspend fun setAudioGain(gain: Float) {
         context.settingsDataStore.edit { it[KEY_AUDIO_GAIN] = gain }
@@ -88,17 +132,19 @@ class SettingsStore(private val context: Context) {
      */
     val keepAlive: Flow<Boolean> = context.settingsDataStore.data
         .map { it[KEY_KEEP_ALIVE] ?: true }
+        .distinctUntilChanged()
 
     suspend fun setKeepAlive(enabled: Boolean) {
         context.settingsDataStore.edit { it[KEY_KEEP_ALIVE] = enabled }
+        // There may be no service collecting preferences between recovery attempts.
+        if (!enabled) withContext(NonCancellable + Dispatchers.IO) {
+            SessionSnapshotStore(context).clear()
+            KeepAliveScheduler.cancel(context)
+        }
     }
 
     suspend fun setEnableFloatingWindow(enabled: Boolean) {
         context.settingsDataStore.edit { it[KEY_ENABLE_FLOATING_WINDOW] = enabled }
-    }
-
-    suspend fun setAnimeBackground(enabled: Boolean) {
-        context.settingsDataStore.edit { it[KEY_ANIME_BACKGROUND] = enabled }
     }
 
     val noiseSuppression: Flow<Boolean> = context.settingsDataStore.data

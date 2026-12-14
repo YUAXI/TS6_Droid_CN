@@ -13,6 +13,7 @@ import dev.tslib.ServerGroup
 import dev.tslib.ServerInfo
 import dev.tslib.User
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -179,6 +180,7 @@ class TsClient {
 
     private val _channelsNeedingPassword = MutableStateFlow<Set<Long>>(emptySet())
     private val _passwordRequiredFor = MutableStateFlow<Long?>(null)
+    private val passwordGate = ChannelPasswordGate()
 
     val isConnected: Boolean
         get() = _state.value == ConnectionState.CONNECTED
@@ -461,13 +463,8 @@ class TsClient {
                 }
             }
             "channel_password_required" -> {
-                // The native layer matched this against the move we just asked
-                // for, so exactly the channels that really want a password end up
-                // here (an admin holding b_channel_join_ignore_password never does).
                 val channelId = (event.data["channel_id"] as? Number)?.toLong() ?: return
-                Log.i(TAG, "Channel $channelId wants a password")
-                _channelsNeedingPassword.value = _channelsNeedingPassword.value + channelId
-                _passwordRequiredFor.value = channelId
+                passwordGate.refused(channelId, SystemClock.elapsedRealtime())
             }
             "channel_permissions_updated" -> {
                 val channelId = (event.data["channel_id"] as? Number)?.toLong() ?: return
@@ -483,17 +480,26 @@ class TsClient {
         val c = client ?: return
         try {
             _channels.value = c.channels?.filterNotNull() ?: emptyList()
-            val rawUsers = c.users
-            val filteredUsers = rawUsers?.filterNotNull() ?: emptyList()
-            Log.d(TAG, "refreshState: rawUsers=${rawUsers?.size}, filtered=${filteredUsers.size}")
-            if (filteredUsers.isNotEmpty()) {
-                for (u in filteredUsers) {
-                    Log.d(TAG, "  user: ${u.nickname} id=${u.id} ch=${u.channelId}")
-                }
-            }
-            _users.value = filteredUsers
+            // This runs every 500 ms, including while the display is off.
+            _users.value = c.users?.filterNotNull() ?: emptyList()
             _serverInfo.value = c.serverInfo
             cachedClientId = c.clientId
+            val current = _users.value.find { it.id == cachedClientId }?.channelId
+            val prompt = passwordGate.promptAfterRefresh(current, SystemClock.elapsedRealtime()) { id ->
+                _channels.value.find { it.id == id }?.hasPassword
+            }
+            if (_channelsNeedingPassword.value.isNotEmpty()) {
+                _channelsNeedingPassword.value = _channelsNeedingPassword.value.filterTo(mutableSetOf()) { id ->
+                    _channels.value.any { it.id == id && it.hasPassword }
+                }
+            }
+            if (_passwordRequiredFor.value == current) _passwordRequiredFor.value = null
+            if (prompt != null) {
+                if (_channels.value.any { it.id == prompt && it.hasPassword }) {
+                    _channelsNeedingPassword.value = _channelsNeedingPassword.value + prompt
+                }
+                _passwordRequiredFor.value = prompt
+            }
             val st = c.state
             if (_state.value != st) _state.value = st
         } catch (e: Throwable) {
@@ -536,6 +542,7 @@ class TsClient {
         // Which channels need a password is a property of the server, not of the
         // session, but re-learning costs one failed move at most.
         _channelsNeedingPassword.value = emptySet()
+        passwordGate.movingTo(null, 0L)
         _passwordRequiredFor.value = null
     }
 
@@ -722,7 +729,9 @@ class TsClient {
     fun moveToChannel(channelId: Long, password: String?) {
         Log.i(TAG, "moveToChannel($channelId, password=${if (password == null) "none" else "***"})")
         launchNativeCommand("moveToChannel") {
+            _passwordRequiredFor.value = null
             this.moveToChannel(channelId, password)
+            passwordGate.movingTo(channelId, SystemClock.elapsedRealtime())
         }
     }
 
@@ -997,6 +1006,16 @@ class TsClient {
             uploadCallbacks.remove(key)
             uploadKeys.remove(path)
         } ?: false
+    }
+
+    /** Final shutdown only. Reconnects reuse the executor via disconnect(). */
+    suspend fun release() {
+        clientCoroutineScope.cancel()
+        try {
+            withContext(nativeDispatcher) { disconnectOnNativeThread() }
+        } finally {
+            nativeDispatcher.close()
+        }
     }
 
     fun disconnect() {

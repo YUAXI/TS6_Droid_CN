@@ -24,7 +24,7 @@ private val DefaultTopBarHeight = 48.dp
 /**
  * The app's top bar.
  *
- * `TopAppBar` from Material reserves 64dp on top of the status-bar inset, which over a wallpaper
+ * `TopAppBar` from Material reserves 64dp on top of the status-bar inset, which
  * reads as an empty band with the title floating in the middle of it. This bar keeps the inset — the
  * app is edge-to-edge, so the bar still has to clear the status bar — but centres the title inside
  * [height] instead, so the bar is shorter and the title sits higher without negative padding.

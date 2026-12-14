@@ -1,73 +1,63 @@
 ﻿package dev.tsdroid.ui.screen
 
 import android.app.Activity
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.Context
-import android.graphics.BitmapFactory
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mikepenz.markdown.m3.Markdown
-import coil.compose.AsyncImage
 import dev.tsdroid.bridge.IdentityFileStore
 import dev.tsdroid.bridge.MicMode
 import dev.tsdroid.bridge.VadGate
+import dev.tsdroid.data.Appearance
 import dev.tsdroid.data.SettingsStore
 import dev.tsdroid.han.R
-import dev.tsdroid.ui.component.AnimeWallpaperState
-import dev.tsdroid.ui.component.GlassCard
+import dev.tsdroid.ui.component.AppCard
 import dev.tsdroid.ui.component.GlassDialog
-import dev.tsdroid.ui.component.KeepAliveSection
-import dev.tsdroid.ui.component.SettingsCacheSizeHelper
-import dev.tsdroid.ui.component.WallpaperCacheManager
-import dev.tsdroid.ui.component.WallpaperExporter
-import dev.tsdroid.ui.component.rememberGlassBackdrop
+import dev.tsdroid.ui.icon.AppIcons
+import dev.tsdroid.ui.theme.LocalAppearance
+import dev.tsdroid.ui.theme.accents
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import kotlin.math.roundToInt
 
 @Composable
 fun SettingsPage(
+    section: Int?,
+    onSection: (Int) -> Unit,
     onNavigateToAbout: () -> Unit,
     autoReconnect: Boolean,
     onAutoReconnectChange: (Boolean) -> Unit,
@@ -80,8 +70,6 @@ fun SettingsPage(
     // Default matches the store default (enabled) so the switch does not
     // flash off→on on first composition.
     val enableFloatingWindow by settingsStore.enableFloatingWindow.collectAsStateWithLifecycle(initialValue = true)
-    // Stays false: v2.1.5 turned the anime background off by default.
-    val animeBackground by settingsStore.animeBackground.collectAsStateWithLifecycle(initialValue = false)
     val noiseSuppression by settingsStore.noiseSuppression.collectAsStateWithLifecycle(initialValue = true)
     // Default matches the store default (enabled) so the switch does not flash off→on.
     val keepAlive by settingsStore.keepAlive.collectAsStateWithLifecycle(initialValue = true)
@@ -108,7 +96,6 @@ fun SettingsPage(
         GlassDialog(
             onDismissRequest = { pendingLanguageTag = null },
             title = stringResource(R.string.language_change_title),
-            wallpaper = rememberGlassBackdrop(animeBackground),
             body = {
                 Text(
                     text = stringResource(R.string.language_change_message, label),
@@ -191,314 +178,413 @@ fun SettingsPage(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-    ) {
-        // ── 外观 ──
-        GlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            wallpaper = rememberGlassBackdrop(animeBackground),
-        ) {
-            Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                SettingsSectionTitle(stringResource(R.string.section_appearance))
-
-                // 悬浮窗
-                SettingsSwitchRow(
-                    label = stringResource(R.string.enable_floating_window),
-                    checked = enableFloatingWindow,
-                    onCheckedChange = { enabled ->
-                        scope.launch { settingsStore.setEnableFloatingWindow(enabled) }
-                        if (enabled && !canDrawOverlays(context)) {
-                            // The window cannot appear without this, and only the system settings can
-                            // grant it — so say why, and open that page. Previously the app asked for
-                            // it on the way to the background, where the prompt came out of nowhere.
-                            Toast.makeText(
-                                context,
-                                context.getString(R.string.overlay_permission_needed),
-                                Toast.LENGTH_LONG,
-                            ).show()
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${context.packageName}"),
-                                ),
-                            )
+    val prefs = LocalAppearance.current
+    val update: (Appearance) -> Unit = { value -> scope.launch { settingsStore.setAppearance(value) } }
+    val scrollStates = rememberSaveableStateHolder()
+    AnimatedContent(
+        targetState = section ?: 0,
+        transitionSpec = {
+            val forward = targetState != 0
+            if (prefs.reducedMotion) EnterTransition.None togetherWith ExitTransition.None
+            else pageEnter(forward) togetherWith pageExit(forward)
+        },
+        label = "settingsSection",
+    ) { page ->
+        scrollStates.SaveableStateProvider(page) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 15.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (page) {
+                    R.string.app_theme -> {
+                        AppCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                Text(stringResource(R.string.theme_mode), style = MaterialTheme.typography.labelLarge)
+                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    listOf(R.string.theme_system, R.string.theme_light, R.string.theme_dark).forEachIndexed { i, label ->
+                                        FilterChip(selected = prefs.mode == i, onClick = { update(prefs.copy(mode = i)) },
+                                            label = { Text(stringResource(label)) })
+                                    }
+                                }
+                                Text(stringResource(R.string.theme_accent), style = MaterialTheme.typography.labelLarge)
+                                val names = listOf(R.string.theme_blue, R.string.theme_violet, R.string.theme_teal, R.string.theme_rose)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                                    accents.forEachIndexed { i, color ->
+                                        val name = stringResource(names[i])
+                                        IconButton(onClick = { update(prefs.copy(accent = i)) },
+                                            modifier = Modifier.semantics { contentDescription = name }) {
+                                            Box(Modifier.size(34.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
+                                                if (prefs.accent == i) Icon(AppIcons.Confirm, null, tint = Color.White)
+                                            }
+                                        }
+                                    }
+                                }
+                                PreferenceSlider(R.string.theme_radius, prefs.radius, 12..30, " dp") {
+                                    update(prefs.copy(radius = it))
+                                }
+                            }
                         }
-                    },
-                )
-
-                // 动漫背景
-                SettingsSwitchRow(
-                    label = stringResource(R.string.anime_background),
-                    checked = animeBackground,
-                    onCheckedChange = { scope.launch { settingsStore.setAnimeBackground(it) } },
-                )
-
-                if (animeBackground) {
-                    // 自定义背景
-                    CustomBackgroundSection(context, rememberGlassBackdrop(animeBackground))
-
-                    // 壁纸缓存
-                    WallpaperCacheSection(context, rememberGlassBackdrop(animeBackground))
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // ── 音频 ──
-        GlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            wallpaper = rememberGlassBackdrop(animeBackground),
-        ) {
-            Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                SettingsSectionTitle(stringResource(R.string.section_audio))
-
-                // 扬声器音量增益（0% = 静音）
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    var gainValue by remember(audioGain) { mutableFloatStateOf(audioGain) }
-                    Text(
-                        text = "${stringResource(R.string.audio_gain)} : ${stringResource(R.string.gain_percent, (gainValue * 100).roundToInt())}",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Slider(
-                        value = gainValue,
-                        onValueChange = { gainValue = it },
-                        onValueChangeFinished = { scope.launch { settingsStore.setAudioGain(gainValue) } },
-                        valueRange = 0.0f..8.0f,
-                        steps = 31,
-                    )
-                }
-
-                // 麦克风增益（0% = 关麦；超过 100% 由软限幅防破音）
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    var micGainValue by remember(micGain) { mutableFloatStateOf(micGain) }
-                    Text(
-                        text = "${stringResource(R.string.mic_gain)} : ${stringResource(R.string.gain_percent, (micGainValue * 100).roundToInt())}",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Slider(
-                        value = micGainValue,
-                        onValueChange = { micGainValue = it },
-                        onValueChangeFinished = { scope.launch { settingsStore.setMicGain(micGainValue) } },
-                        valueRange = 0.0f..4.0f,
-                        steps = 15,
-                    )
-                }
-
-                // 麦克风降噪
-                SettingsSwitchRow(
-                    label = stringResource(R.string.noise_suppression),
-                    checked = noiseSuppression,
-                    onCheckedChange = { scope.launch { settingsStore.setNoiseSuppression(it) } },
-                )
-
-                // ── 麦克风模式：按住说话 / 语音激活 / 开放麦克风 ──
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Text(
-                        text = stringResource(R.string.mic_mode),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = micMode == MicMode.PTT,
-                            onClick = { scope.launch { settingsStore.setMicMode(MicMode.PTT) } },
-                            label = { Text(stringResource(R.string.push_to_talk)) },
-                        )
-                        FilterChip(
-                            selected = micMode == MicMode.VAD,
-                            onClick = { scope.launch { settingsStore.setMicMode(MicMode.VAD) } },
-                            label = { Text(stringResource(R.string.mic_mode_vad)) },
-                        )
-                        FilterChip(
-                            selected = micMode == MicMode.OPEN,
-                            onClick = { scope.launch { settingsStore.setMicMode(MicMode.OPEN) } },
-                            label = { Text(stringResource(R.string.mic_mode_open)) },
-                        )
+                        AppCard(Modifier.fillMaxWidth()) {
+                            Column {
+                                SettingsSwitchRow(stringResource(R.string.theme_gradient), prefs.gradient) {
+                                    update(prefs.copy(gradient = it))
+                                }
+                                SettingsSwitchRow(stringResource(R.string.theme_water), prefs.liquid) {
+                                    update(prefs.copy(liquid = it))
+                                }
+                                SettingsSwitchRow(stringResource(R.string.theme_motion), prefs.reducedMotion) {
+                                    update(prefs.copy(reducedMotion = it))
+                                }
+                            }
+                        }
                     }
-                    if (micMode == MicMode.VAD) {
-                        var thresholdValue by remember(vadThreshold) { mutableFloatStateOf(vadThreshold) }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = stringResource(R.string.vad_threshold, thresholdValue.roundToInt()),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Slider(
-                            value = thresholdValue,
-                            onValueChange = { thresholdValue = it },
-                            onValueChangeFinished = {
-                                scope.launch { settingsStore.setVadThresholdDb(thresholdValue) }
-                            },
-                            valueRange = -70f..-15f,
-                            steps = 54,
-                        )
-                        Text(
-                            text = stringResource(R.string.vad_threshold_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    R.string.overlay_title -> {
+                        AppCard(Modifier.fillMaxWidth()) {
+                            Column {
+                                // 悬浮窗
+                                SettingsSwitchRow(
+                                    label = stringResource(R.string.enable_floating_window),
+                                    checked = enableFloatingWindow,
+                                    onCheckedChange = { enabled ->
+                                        scope.launch { settingsStore.setEnableFloatingWindow(enabled) }
+                                        if (enabled && !canDrawOverlays(context)) {
+                                            // The window cannot appear without this, and only the system settings can
+                                            // grant it — so say why, and open that page. Previously the app asked for
+                                            // it on the way to the background, where the prompt came out of nowhere.
+                                            Toast.makeText(
+                                                context,
+                                                context.getString(R.string.overlay_permission_needed),
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                            context.startActivity(
+                                                Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:${context.packageName}"),
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )
+                                SettingsSwitchRow(stringResource(R.string.overlay_mini), prefs.startCollapsed) {
+                                    update(prefs.copy(startCollapsed = it))
+                                }
+                                Column(Modifier.padding(horizontal = 16.dp)) {
+                                    PreferenceSlider(R.string.overlay_alpha, prefs.overlayOpacity, 45..100, "%") {
+                                        update(prefs.copy(overlayOpacity = it))
+                                    }
+                                }
+                            }
+                        }
+                        OverlaySample()
                     }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-
-        // ── 身份 ──
-        // Same frosted surface as the other groups: this card arrived with the
-        // identity export/import feature and was still a plain Material Card,
-        // which is the one place the settings page did not match.
-        GlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            wallpaper = rememberGlassBackdrop(animeBackground),
-        ) {
-            Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                SettingsSectionTitle(stringResource(R.string.identity_section))
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Text(
-                        text = identityUid?.let { stringResource(R.string.identity_uid, it) }
-                            ?: stringResource(R.string.identity_uid_none),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(
-                            onClick = { exportIdentityLauncher.launch("ts6droid_identity.ini") },
-                            enabled = identityUid != null,
+                    R.string.section_audio -> {
+                        // ── 音频 ──
+                        AppCard(
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(stringResource(R.string.identity_export))
-                        }
-                        OutlinedButton(onClick = { importIdentityLauncher.launch(arrayOf("*/*")) }) {
-                            Text(stringResource(R.string.identity_import))
+                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                SettingsSectionTitle(stringResource(R.string.section_audio))
+
+                                // 扬声器音量增益（0% = 静音）
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                    var gainValue by remember(audioGain) { mutableFloatStateOf(audioGain) }
+                                    Text(
+                                        text = "${stringResource(R.string.audio_gain)} : ${stringResource(R.string.gain_percent, (gainValue * 100).roundToInt())}",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Slider(
+                                        value = gainValue,
+                                        onValueChange = { gainValue = it },
+                                        onValueChangeFinished = { scope.launch { settingsStore.setAudioGain(gainValue) } },
+                                        valueRange = 0.0f..8.0f,
+                                        steps = 31,
+                                    )
+                                }
+
+                                // 麦克风增益（0% = 关麦；超过 100% 由软限幅防破音）
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                    var micGainValue by remember(micGain) { mutableFloatStateOf(micGain) }
+                                    Text(
+                                        text = "${stringResource(R.string.mic_gain)} : ${stringResource(R.string.gain_percent, (micGainValue * 100).roundToInt())}",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Slider(
+                                        value = micGainValue,
+                                        onValueChange = { micGainValue = it },
+                                        onValueChangeFinished = { scope.launch { settingsStore.setMicGain(micGainValue) } },
+                                        valueRange = 0.0f..4.0f,
+                                        steps = 15,
+                                    )
+                                }
+
+                                // 麦克风降噪
+                                SettingsSwitchRow(
+                                    label = stringResource(R.string.noise_suppression),
+                                    checked = noiseSuppression,
+                                    onCheckedChange = { scope.launch { settingsStore.setNoiseSuppression(it) } },
+                                )
+
+                                // ── 麦克风模式：按住说话 / 语音激活 / 开放麦克风 ──
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.mic_mode),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        FilterChip(
+                                            selected = micMode == MicMode.PTT,
+                                            onClick = { scope.launch { settingsStore.setMicMode(MicMode.PTT) } },
+                                            label = { Text(stringResource(R.string.push_to_talk)) },
+                                        )
+                                        FilterChip(
+                                            selected = micMode == MicMode.VAD,
+                                            onClick = { scope.launch { settingsStore.setMicMode(MicMode.VAD) } },
+                                            label = { Text(stringResource(R.string.mic_mode_vad)) },
+                                        )
+                                        FilterChip(
+                                            selected = micMode == MicMode.OPEN,
+                                            onClick = { scope.launch { settingsStore.setMicMode(MicMode.OPEN) } },
+                                            label = { Text(stringResource(R.string.mic_mode_open)) },
+                                        )
+                                    }
+                                    if (micMode == MicMode.VAD) {
+                                        var thresholdValue by remember(vadThreshold) { mutableFloatStateOf(vadThreshold) }
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(
+                                            text = stringResource(R.string.vad_threshold, thresholdValue.roundToInt()),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                        Slider(
+                                            value = thresholdValue,
+                                            onValueChange = { thresholdValue = it },
+                                            onValueChangeFinished = {
+                                                scope.launch { settingsStore.setVadThresholdDb(thresholdValue) }
+                                            },
+                                            valueRange = -70f..-15f,
+                                            steps = 54,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.vad_threshold_hint),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(R.string.identity_warning),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    R.string.identity_section -> {
+                        AppCard(
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                SettingsSectionTitle(stringResource(R.string.identity_section))
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = identityUid?.let { stringResource(R.string.identity_uid, it) }
+                                            ?: stringResource(R.string.identity_uid_none),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    Spacer(Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        OutlinedButton(
+                                            onClick = { exportIdentityLauncher.launch("ts6droid_identity.ini") },
+                                            enabled = identityUid != null,
+                                        ) {
+                                            Text(stringResource(R.string.identity_export))
+                                        }
+                                        OutlinedButton(onClick = { importIdentityLauncher.launch(arrayOf("*/*")) }) {
+                                            Text(stringResource(R.string.identity_import))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.identity_warning),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    R.string.section_chat -> {
+                        // ── 聊天 ──
+                        AppCard(
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                SettingsSectionTitle(stringResource(R.string.section_chat))
+
+                                SettingsSwitchRow(
+                                    label = stringResource(R.string.show_link_thumbnails),
+                                    checked = showLinkThumbnails,
+                                    onCheckedChange = { scope.launch { settingsStore.setShowLinkThumbnails(it) } },
+                                )
+                                SettingsSwitchRow(
+                                    label = stringResource(R.string.auto_load_images),
+                                    checked = autoLoadImages,
+                                    onCheckedChange = { scope.launch { settingsStore.setAutoLoadImages(it) } },
+                                )
+                            }
+                        }
+                    }
+                    R.string.section_more -> {
+                        // ── 更多 ──
+                        AppCard(
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                                SettingsSectionTitle(stringResource(R.string.section_more))
+
+                                // 在卡片内展开三个语言选项。
+                                SettingsClickableRow(
+                                    label = stringResource(R.string.language_change_title),
+                                    onClick = { languageMenuExpanded = !languageMenuExpanded },
+                                    trailing = {
+                                        Text(
+                                            text = selectedLanguageLabel,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = LocalContentColor.current.copy(alpha = 0.72f),
+                                        )
+                                    },
+                                )
+                                if (languageMenuExpanded) {
+                                    languageOptions.forEach { (tag, label) ->
+                                        LanguageOptionRow(
+                                            label = label,
+                                            selected = tag == selectedLanguageTag,
+                                            onClick = {
+                                                languageMenuExpanded = false
+                                                pendingLanguageTag = tag
+                                            },
+                                        )
+                                    }
+                                }
+
+                                // 检查更新
+                                UpdateCheckRow(context)
+
+                                // 诊断日志 — reads this process's own logcat, so it also covers
+                                // the native tslib output; the viewer handles refresh itself.
+                                SettingsClickableRow(
+                                    label = stringResource(R.string.diag_log_title),
+                                    subtitle = stringResource(R.string.diag_log_hint),
+                                    onClick = { showLogViewer = true },
+                                )
+
+                                // 关于软件 — last row of the page, where a footer item belongs.
+                                SettingsClickableRow(
+                                    label = stringResource(R.string.about_software),
+                                    onClick = onNavigateToAbout,
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        AppCard(Modifier.fillMaxWidth()) {
+                            Column {
+                                SectionLink(AppIcons.Palette, R.string.app_theme, onSection)
+                                SectionLink(AppIcons.Overlay, R.string.overlay_title, onSection)
+                            }
+                        }
+                        AppCard(Modifier.fillMaxWidth()) {
+                            Column {
+                                SectionLink(AppIcons.MicOn, R.string.section_audio, onSection)
+                                SectionLink(AppIcons.Sms, R.string.section_chat, onSection)
+                                SettingsSwitchRow(
+                                    label = stringResource(R.string.auto_reconnect),
+                                    checked = autoReconnect,
+                                    onCheckedChange = onAutoReconnectChange,
+                                )
+                                SettingsSwitchRow(
+                                    label = stringResource(R.string.keep_alive_switch),
+                                    checked = keepAlive,
+                                    onCheckedChange = { scope.launch { settingsStore.setKeepAlive(it) } },
+                                )
+                            }
+                        }
+                        AppCard(Modifier.fillMaxWidth()) {
+                            Column {
+                                SectionLink(AppIcons.Identity, R.string.identity_section, onSection)
+                                SectionLink(AppIcons.Tune, R.string.section_more, onSection)
+                            }
+                        }
+                        val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+                        Text("TS6 Droid v$version", Modifier.align(Alignment.CenterHorizontally),
+                            style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(86.dp).navigationBarsPadding())
+                    }
                 }
             }
         }
+    }
+}
 
-        Spacer(Modifier.height(12.dp))
-
-        // ── 聊天 ──
-        GlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            wallpaper = rememberGlassBackdrop(animeBackground),
-        ) {
-            Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                SettingsSectionTitle(stringResource(R.string.section_chat))
-
-                SettingsSwitchRow(
-                    label = stringResource(R.string.auto_reconnect),
-                    checked = autoReconnect,
-                    onCheckedChange = onAutoReconnectChange,
-                )
-                SettingsSwitchRow(
-                    label = stringResource(R.string.show_link_thumbnails),
-                    checked = showLinkThumbnails,
-                    onCheckedChange = { scope.launch { settingsStore.setShowLinkThumbnails(it) } },
-                )
-                SettingsSwitchRow(
-                    label = stringResource(R.string.auto_load_images),
-                    checked = autoLoadImages,
-                    onCheckedChange = { scope.launch { settingsStore.setAutoLoadImages(it) } },
-                )
-            }
+@Composable
+private fun SectionLink(icon: ImageVector, label: Int, open: (Int) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { open(label) }.heightIn(min = 58.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.primaryContainer,
+            androidx.compose.foundation.shape.RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
         }
+        Text(stringResource(label), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Icon(Icons.AutoMirrored.Filled.NavigateNext, null, Modifier.size(18.dp))
+    }
+}
 
-        Spacer(Modifier.height(12.dp))
+@Composable
+private fun PreferenceSlider(label: Int, current: Int, range: IntRange, suffix: String, commit: (Int) -> Unit) {
+    var value by remember(current) { mutableFloatStateOf(current.toFloat()) }
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Text(stringResource(label), Modifier.weight(1f))
+        Text("${value.roundToInt()}$suffix", color = MaterialTheme.colorScheme.primary)
+    }
+    Slider(value, onValueChange = { value = it }, onValueChangeFinished = { commit(value.roundToInt()) },
+        valueRange = range.first.toFloat()..range.last.toFloat())
+}
 
-        // ── 后台保活 ──
-        // 自成一卡：这里既有开关，也有「系统为什么还是杀了它」的自检和保活记录 —— 电池白名单、
-        // 通知、精确闹钟、悬浮窗、国产 ROM 自启动这五项里任意一项缺失，前台服务都可能被清掉。
-        KeepAliveSection(
-            keepAlive = keepAlive,
-            onKeepAliveChange = { scope.launch { settingsStore.setKeepAlive(it) } },
-            wallpaper = rememberGlassBackdrop(animeBackground),
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        // ── 更多 ──
-        GlassCard(
-            modifier = Modifier.fillMaxWidth(),
-            wallpaper = rememberGlassBackdrop(animeBackground),
-        ) {
-            Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                SettingsSectionTitle(stringResource(R.string.section_more))
-
-                // 语言切换：就地展开选项，而不是弹 DropdownMenu —— 下拉菜单是独立窗口，背后没有
-                // 壁纸可模糊；三个固定选项铺开在卡片上也更好点。
-                SettingsClickableRow(
-                    label = stringResource(R.string.language_change_title),
-                    onClick = { languageMenuExpanded = !languageMenuExpanded },
-                    trailing = {
-                        Text(
-                            text = selectedLanguageLabel,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = LocalContentColor.current.copy(alpha = 0.72f),
-                        )
-                    },
-                )
-                if (languageMenuExpanded) {
-                    languageOptions.forEach { (tag, label) ->
-                        LanguageOptionRow(
-                            label = label,
-                            selected = tag == selectedLanguageTag,
-                            onClick = {
-                                languageMenuExpanded = false
-                                pendingLanguageTag = tag
-                            },
-                        )
+@Composable
+private fun OverlaySample() {
+    val prefs = LocalAppearance.current
+    var collapsed by remember(prefs.startCollapsed) { mutableStateOf(prefs.startCollapsed) }
+    Box(
+        Modifier.fillMaxWidth().height(184.dp).background(
+            androidx.compose.ui.graphics.Brush.linearGradient(
+                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.surfaceContainerHighest),
+            ),
+            androidx.compose.foundation.shape.RoundedCornerShape(prefs.radius.dp),
+        ).padding(16.dp), contentAlignment = Alignment.CenterEnd,
+    ) {
+        AppCard(Modifier.clickable { collapsed = !collapsed }.graphicsLayer { alpha = prefs.overlayOpacity / 100f },
+            shape = if (collapsed) CircleShape else androidx.compose.foundation.shape.RoundedCornerShape(prefs.radius.dp)) {
+            if (collapsed) {
+                Box(Modifier.size(56.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Icon(AppIcons.Headset, stringResource(R.string.overlay_preview), Modifier.size(32.dp),
+                        tint = MaterialTheme.colorScheme.primary)
+                }
+            } else {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text(stringResource(R.string.overlay_preview) + " · TS6 Droid")
+                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        Icon(AppIcons.MicOn, null)
+                        Icon(AppIcons.SpeakerOn, null)
+                        Icon(AppIcons.Sms, null)
                     }
                 }
-
-                // 检查更新
-                UpdateCheckRow(context, rememberGlassBackdrop(animeBackground))
-
-                // 诊断日志 — reads this process's own logcat, so it also covers
-                // the native tslib output; the viewer handles refresh itself.
-                SettingsClickableRow(
-                    label = stringResource(R.string.diag_log_title),
-                    subtitle = stringResource(R.string.diag_log_hint),
-                    onClick = { showLogViewer = true },
-                )
-
-                // 关于软件 — last row of the page, where a footer item belongs.
-                SettingsClickableRow(
-                    label = stringResource(R.string.about_software),
-                    onClick = onNavigateToAbout,
-                )
             }
         }
-
-        Spacer(Modifier.height(32.dp))
-
-        // 版本号
-        val versionName = try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
-        } catch (_: Exception) { "" }
-        Text(
-            text = "TS6 Droid v$versionName",
-            style = MaterialTheme.typography.bodySmall,
-            color = LocalContentColor.current.copy(alpha = 0.72f),
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        )
     }
 }
 
@@ -509,8 +595,6 @@ private fun SettingsSectionTitle(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
-        // Derive from the glass backdrop instead of assuming a light surface: `primary` on a
-        // light wallpaper washed the section labels out until they were barely readable.
         color = LocalContentColor.current.copy(alpha = 0.75f),
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
     )
@@ -571,12 +655,7 @@ private fun SettingsClickableRow(
     }
 }
 
-/**
- * One language choice, unfolded under the "语言切换" row.
- *
- * Drawn as part of the card so it is frosted like everything else on it — a `DropdownMenu` would be
- * a window of its own, with no wallpaper behind it to blur.
- */
+
 @Composable
 private fun LanguageOptionRow(
     label: String,
@@ -601,7 +680,7 @@ private fun LanguageOptionRow(
         )
         if (selected) {
             Icon(
-                imageVector = Icons.Default.Check,
+                imageVector = AppIcons.Confirm,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp),
@@ -616,293 +695,10 @@ private fun LanguageOptionRow(
 private fun canDrawOverlays(context: Context): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
 
-// ── 自定义背景区 ──
-
-@Composable
-private fun CustomBackgroundSection(context: Context, wallpaper: ImageBitmap?) {
-    val scope = rememberCoroutineScope()
-    var showCropScreen by remember { mutableStateOf(false) }
-    var cropBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    var hasCustom by remember { mutableStateOf(dev.tsdroid.background.CustomBackgroundManager.hasCustomBackground(context)) }
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-
-    val galleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        uri?.let {
-            try {
-                val inputStream = context.contentResolver.openInputStream(it)
-                val bitmap = BitmapFactory.decodeStream(inputStream)
-                inputStream?.close()
-                if (bitmap != null) {
-                    cropBitmap = bitmap
-                    showCropScreen = true
-                }
-            } catch (_: Exception) {
-                Toast.makeText(context, context.getString(R.string.custom_bg_load_error), Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    if (showCropScreen && cropBitmap != null) {
-        Dialog(
-            onDismissRequest = {
-                cropBitmap?.recycle()
-                cropBitmap = null
-                showCropScreen = false
-            },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            dev.tsdroid.background.CropScreen(
-                bitmap = cropBitmap!!,
-                onConfirm = { left, top, right, bottom ->
-                    val success = dev.tsdroid.background.CustomBackgroundManager.cropAndSave(context, cropBitmap!!, left, top, right, bottom)
-                    if (success) {
-                        hasCustom = true
-                        // Decoding the freshly written file happens off the main thread now, so the
-                        // new background appears a frame later instead of stalling this one.
-                        scope.launch {
-                            dev.tsdroid.ui.component.AnimeWallpaperState.refreshCustomBackground(context)
-                        }
-                        Toast.makeText(context, context.getString(R.string.custom_bg_saved), Toast.LENGTH_SHORT).show()
-                    }
-                    cropBitmap?.recycle()
-                    cropBitmap = null
-                    showCropScreen = false
-                },
-                onDismiss = {
-                    cropBitmap?.recycle()
-                    cropBitmap = null
-                    showCropScreen = false
-                },
-            )
-        }
-    }
-
-    if (showDeleteConfirm) {
-        GlassDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = stringResource(R.string.custom_bg_delete),
-            wallpaper = wallpaper,
-            body = {
-                Text(
-                    text = stringResource(R.string.custom_bg_delete_confirm),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    dev.tsdroid.background.CustomBackgroundManager.deleteBackground(context)
-                    hasCustom = false
-                    showDeleteConfirm = false
-                    // Drops the deleted image from memory too: it is no longer on disk, so the state
-                    // has to fall back to the online wallpaper instead of painting it until restart.
-                    scope.launch {
-                        dev.tsdroid.ui.component.AnimeWallpaperState.refreshCustomBackground(context)
-                    }
-                }) {
-                    Text(stringResource(R.string.confirm), color = MaterialTheme.colorScheme.error)
-                }
-            },
-        )
-    }
-
-    Text(
-        text = stringResource(R.string.custom_bg_title),
-        style = MaterialTheme.typography.titleSmall,
-        modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 2.dp),
-    )
-    Text(
-        text = if (hasCustom) stringResource(R.string.custom_bg_active) else stringResource(R.string.custom_bg_inactive),
-        style = MaterialTheme.typography.bodySmall,
-        color = if (hasCustom) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Button(onClick = { galleryLauncher.launch("image/*") }, modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.custom_bg_upload))
-        }
-        if (hasCustom) {
-            OutlinedButton(onClick = { showDeleteConfirm = true }, modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.custom_bg_delete), color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
-}
-
-// ── 壁纸缓存区 ──
-
-@Composable
-private fun WallpaperCacheSection(context: Context, wallpaper: ImageBitmap?) {
-    val cacheSizeMB = remember { mutableFloatStateOf(WallpaperCacheManager.getCacheSizeMB()) }
-    val cacheCount = remember { mutableIntStateOf(WallpaperCacheManager.getCachedFilesCount()) }
-    val maxSize = remember { mutableLongStateOf(SettingsCacheSizeHelper.getMaxCacheSize(context)) }
-    var showCacheViewer by remember { mutableStateOf(false) }
-    var showClearConfirm by remember { mutableStateOf(false) }
-
-    if (showClearConfirm) {
-        GlassDialog(
-            onDismissRequest = { showClearConfirm = false },
-            title = stringResource(R.string.wallpaper_clear_cache),
-            wallpaper = wallpaper,
-            body = {
-                Text(
-                    text = stringResource(R.string.wallpaper_clear_cache_confirm),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    WallpaperCacheManager.clearCache()
-                    cacheSizeMB.floatValue = 0f
-                    cacheCount.intValue = 0
-                    showClearConfirm = false
-                }) {
-                    Text(stringResource(R.string.confirm), color = MaterialTheme.colorScheme.error)
-                }
-            },
-        )
-    }
-
-    if (showCacheViewer) {
-        val cachedFiles = remember { mutableStateListOf(*WallpaperCacheManager.getCachedFiles().toTypedArray()) }
-        val scope = rememberCoroutineScope()
-
-        // Exports report through a toast: the copy itself is silent, and a failure (no space left)
-        // would otherwise look exactly like a tap that did nothing.
-        fun export(files: List<File>) {
-            if (files.isEmpty()) return
-            scope.launch {
-                val saved = WallpaperExporter.export(context, files)
-                val message = if (saved > 0) {
-                    context.getString(R.string.wallpaper_export_done, saved)
-                } else {
-                    context.getString(R.string.wallpaper_export_failed)
-                }
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        GlassDialog(
-            onDismissRequest = { showCacheViewer = false },
-            title = "${stringResource(R.string.wallpaper_view_cache)} (${cachedFiles.size})",
-            wallpaper = wallpaper,
-            body = {
-                if (cachedFiles.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.wallpaper_cache_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                } else {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        // A grid needs a bounded height inside the dialog's column.
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                            .heightIn(max = 360.dp),
-                    ) {
-                        items(cachedFiles.size, key = { cachedFiles[it].name }) { index ->
-                            val file = cachedFiles[index]
-                            Box(
-                                modifier = Modifier
-                                    .aspectRatio(1f)
-                                    .clip(MaterialTheme.shapes.medium)
-                                    // Tapping an image saves it to the gallery; deleting is the
-                                    // explicit ✕, so a thumbnail can no longer be thrown away by a
-                                    // stray tap.
-                                    .clickable { export(listOf(file)) },
-                            ) {
-                                AsyncImage(model = file, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                                Icon(Icons.Default.Download, stringResource(R.string.wallpaper_export),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.align(Alignment.BottomStart).padding(4.dp).size(22.dp)
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f), CircleShape).padding(3.dp))
-                                Icon(Icons.Default.Close, stringResource(R.string.remove),
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp)
-                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.75f), CircleShape).padding(3.dp)
-                                        .clickable {
-                                            WallpaperCacheManager.deleteFile(file)
-                                            cachedFiles.removeAt(index)
-                                            cacheSizeMB.floatValue = WallpaperCacheManager.getCacheSizeMB()
-                                            cacheCount.intValue = WallpaperCacheManager.getCachedFilesCount()
-                                        })
-                            }
-                        }
-                    }
-                }
-            },
-            dismissButton = {
-                if (cachedFiles.isNotEmpty()) {
-                    TextButton(onClick = { export(cachedFiles.toList()) }) {
-                        Text(stringResource(R.string.wallpaper_export_all))
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCacheViewer = false }) { Text(stringResource(R.string.close)) }
-            },
-        )
-    }
-
-    Text(
-        text = stringResource(R.string.wallpaper_cache_size, String.format("%.1f", cacheSizeMB.floatValue), cacheCount.intValue),
-        style = MaterialTheme.typography.bodySmall,
-        color = LocalContentColor.current.copy(alpha = 0.72f),
-        modifier = Modifier.padding(start = 16.dp, top = 8.dp),
-    )
-    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Text(
-            text = stringResource(R.string.wallpaper_max_cache, maxSize.longValue),
-            style = MaterialTheme.typography.labelSmall,
-            color = LocalContentColor.current.copy(alpha = 0.72f),
-        )
-        Slider(
-            value = maxSize.longValue.toFloat(),
-            onValueChange = { maxSize.longValue = it.toLong() },
-            onValueChangeFinished = { SettingsCacheSizeHelper.setMaxCacheSize(context, maxSize.longValue) },
-            valueRange = 10f..500f,
-            steps = 48,
-        )
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        OutlinedButton(onClick = { showCacheViewer = true }, modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.wallpaper_view_cache))
-        }
-        OutlinedButton(onClick = { showClearConfirm = true }, modifier = Modifier.weight(1f)) {
-            Text(stringResource(R.string.wallpaper_clear_cache), color = MaterialTheme.colorScheme.error)
-        }
-    }
-}
-
 // ── 检查更新 ──
 
 @Composable
-private fun UpdateCheckRow(context: Context, wallpaper: ImageBitmap?) {
+private fun UpdateCheckRow(context: Context) {
     val scope = rememberCoroutineScope()
     val versionName = try {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
@@ -920,7 +716,6 @@ private fun UpdateCheckRow(context: Context, wallpaper: ImageBitmap?) {
         GlassDialog(
             onDismissRequest = { if (!isDownloading) { showUpdateDialog = false } },
             title = stringResource(R.string.update_available, updateInfo!!.versionName),
-            wallpaper = wallpaper,
             body = {
                 Column(
                     modifier = Modifier

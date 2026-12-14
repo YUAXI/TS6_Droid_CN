@@ -213,6 +213,13 @@ object WhisperManager {
         return true
     }
 
+    /** Publish one confirmed edit. Never change recipients under a held microphone. */
+    fun replaceTargets(next: WhisperTargets): Boolean {
+        if (holding || next.size > WhisperRouting.MAX_TARGETS) return false
+        targets = next
+        return true
+    }
+
     /** Clear the whisper list (and end any hold that is live). */
     fun stop() {
         if (targets.isEmpty && !isHolding) return

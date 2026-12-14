@@ -15,7 +15,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,13 +32,11 @@ import dev.tslib.ServerInfo
 fun ServerInfoSheet(
     info: ServerInfo?,
     address: String?,
-    wallpaper: ImageBitmap?,
     onDismiss: () -> Unit,
 ) {
     GlassDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.server_info),
-        wallpaper = wallpaper,
         body = {
             Column(
                 modifier = Modifier

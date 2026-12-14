@@ -17,6 +17,34 @@ class KeepAlivePolicyTest {
 
     private val now = 1_700_000_000_000L
 
+    @Test fun heartbeatCannotPostponeTaskRemovalAlarm() {
+        val due = now + KeepAlivePolicy.TASK_REMOVED_DELAY_MS
+        assertFalse(KeepAlivePolicy.shouldSchedule(now + 1_000, due, now + 61_000))
+        assertFalse(KeepAlivePolicy.shouldSchedule(now, due, due))
+        assertTrue(KeepAlivePolicy.shouldSchedule(now, now + 60_000, due))
+    }
+
+    @Test fun missedAlarmOrNewProcessCanRearm() {
+        assertTrue(KeepAlivePolicy.shouldSchedule(now, 0, now + 60_000))
+        assertTrue(KeepAlivePolicy.shouldSchedule(now, now - 1, now + 60_000))
+    }
+
+    @Test fun optOutAndIntentionalDisconnectCancelEvenWithRetriesLeft() {
+        assertEquals(KeepAlivePolicy.Action.CANCEL, KeepAlivePolicy.decide(false, true, false, 0))
+        assertEquals(KeepAlivePolicy.Action.CANCEL, KeepAlivePolicy.decide(true, false, false, 1))
+    }
+
+    @Test fun watchdogDoesNotRaceLiveOrReconnectingService() {
+        assertEquals(KeepAlivePolicy.Action.REARM, KeepAlivePolicy.decide(true, true, true, 0))
+        assertEquals(KeepAlivePolicy.Action.REARM, KeepAlivePolicy.decide(true, true, true, 12))
+    }
+
+    @Test fun lastRetryIsAllowedAndNextWakeStops() {
+        val limit = KeepAlivePolicy.MAX_RESUME_ATTEMPTS
+        assertEquals(KeepAlivePolicy.Action.RESUME, KeepAlivePolicy.decide(true, true, false, limit - 1))
+        assertEquals(KeepAlivePolicy.Action.EXHAUSTED, KeepAlivePolicy.decide(true, true, false, limit))
+    }
+
     @Test
     fun `a heartbeat with no shutdown after it means the process was killed`() {
         assertTrue(KeepAlivePolicy.wasKilled(now - 10 * 60_000L, 0L, now))

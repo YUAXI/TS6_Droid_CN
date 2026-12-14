@@ -28,6 +28,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -49,6 +51,9 @@ class AudioBridge(
     companion object {
         private const val TAG = "AudioBridge"
         const val SAMPLE_RATE = 48000
+        // Keep playback on the media route used by 2.1.8. Communication playback
+        // defaults to the earpiece on some phones. Capture still requests AEC.
+        internal const val PLAYBACK_USAGE = AudioAttributes.USAGE_GAME
         const val CODEC_OPUS_VOICE = 4
         const val CODEC_OPUS_MUSIC = 5
 
@@ -312,15 +317,12 @@ class AudioBridge(
             // they arrive. This is also the only way to tell a whisper packet
             // from a channel broadcast — the event path carries no such flag.
             tsClient.setAudioSink(audioSink)
-            // Field diagnostics: a silent session with the volume keys still
-            // showing media almost always means this line says track=null or
-            // callVol=0 — the init error (if any) is logged just above.
             audioManager?.let { manager ->
                 Log.i(
                     TAG,
                     "Voice path init: mode=${manager.mode} track=${audioTrack != null} " +
-                        "callVol=${manager.getStreamVolume(AudioManager.STREAM_VOICE_CALL)}/" +
-                        manager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL),
+                        "mediaVol=${manager.getStreamVolume(AudioManager.STREAM_MUSIC)}/" +
+                        manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
                 )
             }
         } catch (e: Exception) {
@@ -888,7 +890,7 @@ class AudioBridge(
         val builder = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(PLAYBACK_USAGE)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
@@ -1065,13 +1067,15 @@ class AudioBridge(
         setOutputMuted(!_isOutputMuted.value)
     }
 
-    fun release() {
+    suspend fun release() {
         stopCapture()
-        playbackJob?.cancel()
-        playbackJob = null
         playbackScope.cancel()
-        audioTrack?.stop()
-        audioTrack?.release()
+        runCatching { audioTrack?.stop() }
+        // A codec must outlive the last JNI call made by either audio loop.
+        playbackScope.coroutineContext.job.join()
+        captureScope.coroutineContext.job.cancelAndJoin()
+        playbackJob = null
+        runCatching { audioTrack?.release() }
         audioTrack = null
         encoder?.close()
         encoder = null

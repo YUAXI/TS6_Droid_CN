@@ -51,7 +51,6 @@
     <string name="show_link_thumbnails">显示视频链接缩略图</string>
     <string name="auto_load_images">自动加载图片</string>
     <string name="enable_floating_window">启用悬浮窗</string>
-    <string name="anime_background">我是二刺螈</string>
     <string name="noise_suppression">麦克风降噪</string>
     <string name="chat">聊天</string>
     <string name="push_to_talk">按住说话</string>
@@ -64,17 +63,6 @@
     <string name="tab_home">主页</string>
     <string name="tab_settings">设置</string>
     <string name="no_connection">暂无连接</string>
-    <string name="wallpaper_cache_size">壁纸缓存：%1$s MB（%2$d 张）</string>
-    <string name="wallpaper_max_cache">最大缓存：%1$d MB</string>
-    <string name="wallpaper_view_cache">查看壁纸缓存</string>
-    <string name="wallpaper_cache_images">张壁纸</string>
-    <string name="wallpaper_clear_cache">清空壁纸缓存</string>
-    <string name="wallpaper_clear_cache_confirm">确定要清空所有壁纸缓存吗？此操作不可恢复。</string>
-    <string name="wallpaper_cache_empty">暂无缓存壁纸</string>
-    <string name="wallpaper_export">保存到相册</string>
-    <string name="wallpaper_export_all">全部保存</string>
-    <string name="wallpaper_export_done">已保存 %1$d 张到相册</string>
-    <string name="wallpaper_export_failed">保存到相册失败</string>
     <string name="session_running">会话进行中</string>
     <string name="session_running_desc">会话在后台继续运行</string>
     <string name="back_to_session">返回会话</string>
@@ -94,16 +82,6 @@
     <string name="floating_overlay_deafened">已关闭声音</string>
     <string name="overlay_permission_needed">需要「显示在其他应用上层」权限，悬浮窗才会出现</string>
     <string name="confirm">确定</string>
-    <string name="custom_bg_title">自定义背景</string>
-    <string name="custom_bg_upload">从相册选择</string>
-    <string name="custom_bg_delete">删除自定义背景</string>
-    <string name="custom_bg_delete_confirm">确定要删除自定义背景吗？将恢复使用在线壁纸。</string>
-    <string name="custom_bg_active">已设置自定义背景</string>
-    <string name="custom_bg_inactive">未设置自定义背景</string>
-    <string name="custom_bg_saved">背景已保存</string>
-    <string name="custom_bg_load_error">背景加载失败</string>
-    <string name="crop_title">裁切背景</string>
-    <string name="crop_hint">拖动白色方框选择保留区域</string>
     <string name="section_appearance">外观</string>
     <string name="section_audio">音频</string>
     <!-- 身份导出/导入 -->
@@ -247,28 +225,7 @@
     <string name="mic_unavailable_short">麦克风不可用</string>
 
     <!-- 后台保活 -->
-    <string name="keep_alive_section">后台保活</string>
     <string name="keep_alive_switch">被系统回收后自动恢复</string>
-    <string name="keep_alive_switch_desc">划掉任务卡片不再断开；进程被系统杀掉后，由闹钟把服务拉回来并自动重连原频道。关闭后恢复旧行为：划掉即断开。</string>
-    <string name="keep_alive_check_battery">电池优化白名单</string>
-    <string name="keep_alive_check_notification">通知权限</string>
-    <string name="keep_alive_check_notification_desc">常驻通知被隐藏时，系统更容易把前台服务当普通后台进程回收</string>
-    <string name="keep_alive_check_exact_alarm">精确闹钟</string>
-    <string name="keep_alive_check_exact_alarm_desc">看门狗依赖精确闹钟，才能在被杀后几十秒内把服务拉回来</string>
-    <string name="keep_alive_check_overlay">悬浮窗权限</string>
-    <string name="keep_alive_check_overlay_desc">后台悬浮球说明应用仍在运行，系统也更愿意保留它</string>
-    <string name="keep_alive_check_autostart">自启动 / 后台运行</string>
-    <string name="keep_alive_check_autostart_desc">国产 ROM 的开关无法读取，需要你到系统设置里手动确认</string>
-    <string name="keep_alive_state_ready">已就绪</string>
-    <string name="keep_alive_state_missing">去设置</string>
-    <string name="keep_alive_state_unknown">请手动确认</string>
-    <string name="keep_alive_stats_title">保活记录</string>
-    <string name="keep_alive_stats_runtime">本次进程已运行</string>
-    <string name="keep_alive_stats_recovered">自动恢复次数</string>
-    <string name="keep_alive_stats_kills">累计被系统回收</string>
-    <string name="keep_alive_stats_last_kill">上次被系统回收</string>
-    <string name="keep_alive_stats_never">无记录</string>
-    <string name="keep_alive_stats_attempts">正在重试恢复（第 %1$d 次）</string>
     <string name="keep_alive_mic_pending">已在后台恢复连接，麦克风回到应用后恢复</string>
 
     <!-- 应用内日志查看器 -->

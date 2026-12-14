@@ -3,29 +3,8 @@ package dev.tsdroid.service
 import android.content.Context
 import android.util.Log
 
-/**
- * Survives the process it describes.
- *
- * Everything here is a plain `SharedPreferences` read/write, because the interesting events happen
- * exactly when the process is starting (a kill was noticed) or dying (nothing is left to tell the
- * user about it afterwards). The settings screen reads [report] to answer "is it actually being
- * killed, and is the keep-alive bringing it back?" with numbers instead of a guess.
- */
+/** Persist the retry budget across process restarts and log interrupted sessions. */
 class KeepAliveStats(context: Context) {
-
-    /**
-     * What the settings screen shows. [processStartedAt] is the current process, the rest are
-     * carry-over from previous ones.
-     */
-    data class Report(
-        val processStartedAt: Long,
-        val uncleanKills: Int,
-        val lastKillAt: Long,
-        val autoRecoveries: Int,
-        val lastRecoveryAt: Long,
-        val resumeAttempts: Int,
-    )
-
     private val prefs =
         context.applicationContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
@@ -41,7 +20,7 @@ class KeepAliveStats(context: Context) {
         val killed = snapshotExists &&
             KeepAlivePolicy.wasKilled(lastHeartbeat, cleanShutdown, now)
 
-        val editor = prefs.edit().putLong(KEY_PROCESS_STARTED_AT, now)
+        val editor = prefs.edit()
         if (killed && lastHeartbeat != countedHeartbeat) {
             // One count per heartbeat: a process that fails to reconnect and dies again leaves the
             // same last heartbeat behind, and that is the same kill, not a new one.
@@ -84,23 +63,16 @@ class KeepAliveStats(context: Context) {
 
     /** One watchdog wake-up spent trying to restore the session. */
     fun recordResumeAttempt() {
-        prefs.edit().putInt(KEY_RESUME_ATTEMPTS, resumeAttempts() + 1).apply()
+        val attempt = (resumeAttempts() + 1).coerceAtMost(KeepAlivePolicy.MAX_RESUME_ATTEMPTS)
+        prefs.edit().putInt(KEY_RESUME_ATTEMPTS, attempt).apply()
+        Log.i(TAG, "Session recovery round $attempt")
     }
 
-    fun resumeAttempts(): Int = prefs.getInt(KEY_RESUME_ATTEMPTS, 0)
+    fun resumeAttempts(): Int = prefs.getInt(KEY_RESUME_ATTEMPTS, 0).coerceIn(0, KeepAlivePolicy.MAX_RESUME_ATTEMPTS)
 
     fun resetResumeAttempts() {
         prefs.edit().putInt(KEY_RESUME_ATTEMPTS, 0).apply()
     }
-
-    fun report(): Report = Report(
-        processStartedAt = prefs.getLong(KEY_PROCESS_STARTED_AT, 0L),
-        uncleanKills = prefs.getInt(KEY_UNCLEAN_KILLS, 0),
-        lastKillAt = prefs.getLong(KEY_LAST_KILL_AT, 0L),
-        autoRecoveries = prefs.getInt(KEY_AUTO_RECOVERIES, 0),
-        lastRecoveryAt = prefs.getLong(KEY_LAST_RECOVERY_AT, 0L),
-        resumeAttempts = prefs.getInt(KEY_RESUME_ATTEMPTS, 0),
-    )
 
     private companion object {
         const val TAG = "KeepAliveStats"
@@ -108,7 +80,6 @@ class KeepAliveStats(context: Context) {
         const val KEY_LAST_HEARTBEAT = "last_heartbeat_at"
         const val KEY_COUNTED_HEARTBEAT = "counted_heartbeat_at"
         const val KEY_CLEAN_SHUTDOWN = "clean_shutdown_at"
-        const val KEY_PROCESS_STARTED_AT = "process_started_at"
         const val KEY_UNCLEAN_KILLS = "unclean_kills"
         const val KEY_LAST_KILL_AT = "last_kill_at"
         const val KEY_AUTO_RECOVERIES = "auto_recoveries"

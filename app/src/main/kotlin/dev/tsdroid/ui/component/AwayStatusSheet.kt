@@ -8,17 +8,20 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,7 +30,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,65 +58,59 @@ fun awayStatusColor(status: AwayStatus): Color = when (status) {
 fun AwayStatusSheet(
     status: AwayStatus,
     message: String,
-    onSelect: (AwayStatus) -> Unit,
-    onMessageChange: (String) -> Unit,
+    onSave: (AwayStatus, String) -> Unit,
     onDismiss: () -> Unit,
-    wallpaper: ImageBitmap? = null,
 ) {
-    GlassBottomSheet(onDismissRequest = onDismiss, wallpaper = wallpaper) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = if (status == AwayStatus.DND) {
-                    AppIcons.DoNotDisturb
-                } else {
-                    AppIcons.Away
-                },
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = awayStatusColor(status),
-            )
-            Spacer(Modifier.width(8.dp))
+    var selection by remember(status) { mutableStateOf(status) }
+    var draft by remember(message) { mutableStateOf(message) }
+    GlassBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.imePadding()) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = if (selection == AwayStatus.DND) {
+                        AppIcons.DoNotDisturb
+                    } else {
+                        AppIcons.Away
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = awayStatusColor(selection),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.away_status_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
             Text(
-                text = stringResource(R.string.away_status_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
+                text = stringResource(R.string.away_status_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+            AwayStatus.values().forEach { entry ->
+                StatusRow(entry = entry, selected = entry == selection, onClick = { selection = entry })
+            }
+
+            if (selection != AwayStatus.ONLINE) {
+                OutlinedTextField(
+                    value = draft, onValueChange = { draft = it.take(AWAY_MESSAGE_MAX_LENGTH) },
+                    label = { Text(stringResource(R.string.away_message_label)) },
+                    placeholder = { Text(selection.defaultMessage.orEmpty()) },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
-
-        Text(
-            text = stringResource(R.string.away_status_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Spacer(Modifier.height(8.dp))
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-        AwayStatus.values().forEach { entry ->
-            StatusRow(entry = entry, selected = entry == status, onClick = { onSelect(entry) })
-        }
-
-        if (status != AwayStatus.ONLINE) {
-            // Draft state: `clientupdate` goes out once per edit, not per key.
-            var draft by remember(status, message) { mutableStateOf(message) }
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it.take(AWAY_MESSAGE_MAX_LENGTH) },
-                label = { Text(stringResource(R.string.away_message_label)) },
-                placeholder = { Text(status.defaultMessage.orEmpty()) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                trailingIcon = {
-                    TextButton(onClick = {
-                        onMessageChange(draft)
-                        onDismiss()
-                    }) {
-                        Text(stringResource(R.string.away_message_save))
-                    }
-                },
-            )
-        }
+        Button(
+            onClick = { onSave(selection, draft); onDismiss() },
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+        ) { Text(stringResource(R.string.save)) }
     }
 }
 

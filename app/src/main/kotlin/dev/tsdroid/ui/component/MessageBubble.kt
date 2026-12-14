@@ -7,6 +7,7 @@ import android.text.style.StrikethroughSpan
 import android.text.style.StyleSpan
 import android.text.style.TypefaceSpan
 import android.text.style.URLSpan
+import android.webkit.MimeTypeMap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -30,15 +31,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.compositionLocalOf
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.ImageBitmap
-import dev.tsdroid.viewmodel.DownloadState
-import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,27 +50,20 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
-import android.webkit.MimeTypeMap
 import androidx.compose.ui.unit.dp
-import dev.tsdroid.han.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import dev.tslib.BBCode
+import dev.tsdroid.han.R
 import dev.tsdroid.viewmodel.ChatMessage
+import dev.tsdroid.viewmodel.DownloadState
 import dev.tsdroid.viewmodel.FileAttachment
+import dev.tslib.BBCode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.StateFlow
 
-/**
- * Wallpaper currently painted behind the screen. Glass surfaces that live inside a container which
- * cannot forward it as a parameter — a chat bubble inside [ChatView] — read it from here, so they
- * still refract the real backdrop instead of falling back to the flat translucent placeholder.
- * Null means "nothing to refract" (anime background off, or not decoded yet), which the glass
- * material already handles.
- *
- * Provided by the screen that hosts the glass (see `ServerScreen.ChatPanel`).
- */
-val LocalGlassWallpaper = compositionLocalOf<ImageBitmap?> { null }
+
 
 /**
  * Widest a bubble may get. Bubbles hug their text; only this cap keeps a long message from spanning
@@ -150,21 +139,21 @@ fun MessageBubble(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = if (isMe) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
-        GlassCard(
+        AppCard(
             modifier = Modifier.widthIn(max = BubbleMaxWidth),
-            // The wallpaper this screen is actually painting, published by the panel that hosts the
-            // chat: reading the decoded wallpaper directly would frost a bubble even while the anime
-            // background is switched off.
-            wallpaper = LocalGlassWallpaper.current,
-            shape = RoundedCornerShape(12.dp),
-            elevation = 3.dp,
+            shape = RoundedCornerShape(
+                topStart = if (isMe) 18.dp else 5.dp,
+                topEnd = if (isMe) 5.dp else 18.dp,
+                bottomEnd = 18.dp, bottomStart = 18.dp,
+            ),
+            elevation = 1.dp,
         ) {
             Column(
                 modifier = Modifier
                     // The side tint still carries the meaning ("mine" vs "theirs"), but as a thin
                     // translucent wash over the glass instead of an opaque container fill.
-                    .background(bubbleTint.copy(alpha = 0.45f))
-                    .padding(8.dp),
+                    .background(bubbleTint.copy(alpha = if (isMe) .85f else .25f))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
             ) {
                 if (!isMe) {
                     Text(
