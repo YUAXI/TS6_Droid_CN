@@ -122,6 +122,7 @@ fun ServerScreen(
     val serverInfo by viewModel.serverInfo.collectAsStateWithLifecycle()
     val channelMessages by viewModel.channelMessages.collectAsStateWithLifecycle()
     val privateMessages by viewModel.privateMessages.collectAsStateWithLifecycle()
+    val micMuted by viewModel.micMuted.collectAsStateWithLifecycle()
     val isPttMode by viewModel.isPttMode.collectAsStateWithLifecycle()
     val userVolumes by viewModel.userVolumes.collectAsStateWithLifecycle()
     val isOutputMuted by viewModel.isOutputMuted.collectAsStateWithLifecycle()
@@ -164,6 +165,7 @@ fun ServerScreen(
     // client id: a reconnect used to reassign the client id and split one person
     // into several conversation chips.
     var pmTargetUid by remember { mutableStateOf<String?>(null) }
+    var showVoiceDiagnostics by remember { mutableStateOf(false) }
     var showServerInfo by remember { mutableStateOf(false) }
 
     val onlinePeers = remember(users, viewModel.myClientId) {
@@ -266,6 +268,9 @@ fun ServerScreen(
     BackHandler(enabled = chatOpen || fileManagerOpen) { back() }
     val prefs = LocalAppearance.current
     val settings = remember(context) { SettingsStore(context) }
+    if (showVoiceDiagnostics) {
+        VoiceDiagnosticsSheet(viewModel, settings) { showVoiceDiagnostics = false }
+    }
     val receivedPreviews by settings.receivedPreviews.collectAsStateWithLifecycle(initialValue = false)
     val editScope = rememberCoroutineScope()
     var choosePattern by remember { mutableStateOf(false) }
@@ -305,6 +310,7 @@ fun ServerScreen(
                         onBack = back,
                         onStatus = { awaySheetOpen = true },
                         onOutput = viewModel::toggleOutputMute,
+                        onAudio = { showVoiceDiagnostics = true },
                         onInfo = { showServerInfo = true },
                         onFiles = {
                             chatOpen = false
@@ -344,13 +350,14 @@ fun ServerScreen(
                     channelUnread = unreadChannel,
                     privateUnread = totalUnreadPrivate,
                     ptt = isPttMode,
+                    micMuted = micMuted,
                     dnd = awayStatus == AwayStatus.DND,
                     whisperCount = whisperTargets.size,
                     whisperNames = whisperLabel,
                     onTargets = { whisperSheetOpen = true },
                     onWhisperText = { textRecipients = viewModel.whisperTextRecipients() },
                     onTalk = viewModel::setPushToTalk,
-                    onMode = viewModel::toggleVoiceMode,
+                    onMode = viewModel::toggleMicrophone,
                     onWhisper = { pressed ->
                         if (pressed) {
                             if (!viewModel.beginWhisperHold()) whisperSheetOpen = true

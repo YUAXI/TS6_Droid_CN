@@ -1,0 +1,32 @@
+<resources>
+    <string name="voice_route_failed">语音路由切换失败，已暂停发送，直到路由恢复。</string>
+    <string name="route_title">通话设备</string>
+    <string name="route_auto">自动</string>
+    <string name="route_speaker">扬声器</string>
+    <string name="route_ear">听筒</string>
+    <string name="route_wired">有线 / USB</string>
+    <string name="route_bt">蓝牙</string>
+    <string name="route_hint">所选设备不可用时自动切换。自动模式优先使用有线耳机，其次为蓝牙通话设备，最后使用系统媒体输出。</string>
+    <string name="voice_aec">回声消除</string>
+    <string name="voice_agc">自动增益控制</string>
+    <string name="voice_fx_hint">音效由系统提供，实际启用情况可在通话诊断中查看。</string>
+    <string name="voice_diagnostics">通话诊断</string>
+    <string name="voice_rx">接收包数</string>
+    <string name="voice_gaps">序号缺口</string>
+    <string name="voice_drops">丢弃包数</string>
+    <string name="voice_fec">FEC 尝试次数</string>
+    <string name="voice_buffer">目标缓冲上限</string>
+    <string name="voice_errors">编码 / 解码 / 播放错误</string>
+    <string name="voice_effects">已启用音效</string>
+    <string name="voice_output">实际播放设备</string>
+    <string name="voice_input">实际录音设备</string>
+    <string name="voice_device_mic">内置麦克风</string>
+    <string name="voice_note">数据从本次连接开始统计。序号缺口可能包含发言中断，缓冲时长不代表端到端延迟。</string>
+    <string name="voice_tx">提交给原生层的语音帧</string>
+    <string name="voice_gate">麦克风发送状态</string>
+    <string name="voice_block">已暂停</string>
+    <string name="voice_ready">已开麦</string>
+    <string name="voice_private">密聊</string>
+    <string name="voice_idle">未激活</string>
+    <string name="voice_failed">路由失败，已阻止发送</string>
+</resources>

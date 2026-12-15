@@ -1,0 +1,32 @@
+<resources>
+    <string name="voice_route_failed">Voice routing failed. Transmission blocked until the route is restored.</string>
+    <string name="route_title">Call device</string>
+    <string name="route_auto">Auto</string>
+    <string name="route_speaker">Speaker</string>
+    <string name="route_ear">Earpiece</string>
+    <string name="route_wired">Wired / USB</string>
+    <string name="route_bt">Bluetooth</string>
+    <string name="route_hint">Unavailable devices fall back to Auto. Auto prefers wired headsets, then Bluetooth call devices, then system media output.</string>
+    <string name="voice_aec">Echo cancellation</string>
+    <string name="voice_agc">Automatic gain control</string>
+    <string name="voice_fx_hint">Effects depend on device support. Check active effects in call diagnostics.</string>
+    <string name="voice_diagnostics">Call diagnostics</string>
+    <string name="voice_rx">Packets received</string>
+    <string name="voice_gaps">Sequence gaps</string>
+    <string name="voice_drops">Discarded packets</string>
+    <string name="voice_fec">FEC attempts</string>
+    <string name="voice_buffer">Max target buffer</string>
+    <string name="voice_errors">Encode / decode / playback errors</string>
+    <string name="voice_effects">Active effects</string>
+    <string name="voice_output">Playback device</string>
+    <string name="voice_input">Recording device</string>
+    <string name="voice_device_mic">Built-in mic</string>
+    <string name="voice_note">Counters reset on reconnect. Gaps can include breaks in speech. Buffer time excludes other sources of delay.</string>
+    <string name="voice_tx">Frames sent to native client</string>
+    <string name="voice_gate">Transmission</string>
+    <string name="voice_block">Paused</string>
+    <string name="voice_ready">Mic open</string>
+    <string name="voice_private">Whisper</string>
+    <string name="voice_idle">Inactive</string>
+    <string name="voice_failed">Routing failed, transmission blocked</string>
+</resources>

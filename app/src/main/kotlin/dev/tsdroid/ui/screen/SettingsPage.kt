@@ -41,6 +41,7 @@ import com.mikepenz.markdown.m3.Markdown
 import dev.tsdroid.bridge.IdentityFileStore
 import dev.tsdroid.bridge.MicMode
 import dev.tsdroid.bridge.VadGate
+import dev.tsdroid.bridge.VoiceRoute
 import dev.tsdroid.data.Appearance
 import dev.tsdroid.data.SettingsStore
 import dev.tsdroid.han.R
@@ -72,7 +73,6 @@ fun SettingsPage(
     // Default matches the store default (enabled) so the switch does not
     // flash off→on on first composition.
     val enableFloatingWindow by settingsStore.enableFloatingWindow.collectAsStateWithLifecycle(initialValue = true)
-    val noiseSuppression by settingsStore.noiseSuppression.collectAsStateWithLifecycle(initialValue = true)
     // Default matches the store default (enabled) so the switch does not flash off→on.
     val keepAlive by settingsStore.keepAlive.collectAsStateWithLifecycle(initialValue = true)
     val audioGain by settingsStore.audioGain.collectAsStateWithLifecycle(initialValue = 1.0f)
@@ -289,6 +289,7 @@ fun SettingsPage(
                         ) {
                             Column(modifier = Modifier.padding(vertical = 4.dp)) {
                                 SettingsSectionTitle(stringResource(R.string.section_audio))
+                                VoiceDeviceControls(settingsStore)
 
                                 // 扬声器音量增益（0% = 静音）
                                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -323,13 +324,6 @@ fun SettingsPage(
                                         steps = 15,
                                     )
                                 }
-
-                                // 麦克风降噪
-                                SettingsSwitchRow(
-                                    label = stringResource(R.string.noise_suppression),
-                                    checked = noiseSuppression,
-                                    onCheckedChange = { scope.launch { settingsStore.setNoiseSuppression(it) } },
-                                )
 
                                 // ── 麦克风模式：按住说话 / 语音激活 / 开放麦克风 ──
                                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -601,6 +595,49 @@ private fun OverlaySample() {
 }
 
 // ── 可复用组件 ──
+
+internal val VoiceRoute.label: Int get() = when (this) {
+    VoiceRoute.AUTO -> R.string.route_auto
+    VoiceRoute.SPEAKER -> R.string.route_speaker
+    VoiceRoute.EARPIECE -> R.string.route_ear
+    VoiceRoute.WIRED -> R.string.route_wired
+    VoiceRoute.BLUETOOTH -> R.string.route_bt
+}
+
+@Composable
+internal fun VoiceDeviceControls(settings: SettingsStore) {
+    val scope = rememberCoroutineScope()
+    val selected by settings.voiceRoute.collectAsStateWithLifecycle(initialValue = VoiceRoute.AUTO)
+    val echo by settings.echoCancellation.collectAsStateWithLifecycle(initialValue = true)
+    val noise by settings.noiseSuppression.collectAsStateWithLifecycle(initialValue = true)
+    val agc by settings.automaticGain.collectAsStateWithLifecycle(initialValue = false)
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        SettingsClickableRow(
+            stringResource(R.string.route_title), stringResource(selected.label),
+            onClick = { expanded = true },
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            VoiceRoute.entries.forEach { route ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(route.label)) },
+                    leadingIcon = { RadioButton(selected == route, onClick = null) },
+                    onClick = {
+                        expanded = false
+                        scope.launch { settings.setVoiceRoute(route) }
+                    },
+                )
+            }
+        }
+    }
+    Text(stringResource(R.string.route_hint), Modifier.padding(horizontal = 16.dp),
+        style = MaterialTheme.typography.bodySmall)
+    SettingsSwitchRow(stringResource(R.string.voice_aec), echo) { scope.launch { settings.setEchoCancellation(it) } }
+    SettingsSwitchRow(stringResource(R.string.noise_suppression), noise) { scope.launch { settings.setNoiseSuppression(it) } }
+    SettingsSwitchRow(stringResource(R.string.voice_agc), agc) { scope.launch { settings.setAutomaticGain(it) } }
+    Text(stringResource(R.string.voice_fx_hint), Modifier.padding(horizontal = 16.dp),
+        style = MaterialTheme.typography.bodySmall)
+}
 
 @Composable
 private fun SettingsSectionTitle(text: String) {

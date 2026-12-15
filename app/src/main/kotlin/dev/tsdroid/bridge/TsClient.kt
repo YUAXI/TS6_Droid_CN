@@ -151,11 +151,6 @@ class TsClient {
     // re-attached to every freshly created native client.
     private var pendingAudioSink: AudioSink? = null
 
-    // Whisper (密聊) routing to push into every freshly created native client.
-    // A reconnect builds a new native client whose target set starts empty, but
-    // the UID/channel-keyed target list is still on screen, so it is re-applied.
-    private var whisperTargetsProvider: (() -> WhisperVoiceTargets)? = null
-
     // Status (在线 / 离开 / 勿扰) the user picked, re-applied to every freshly
     // created native client: a reconnect starts online and would otherwise drop
     // a status the user still sees on screen.
@@ -257,22 +252,6 @@ class TsClient {
                             }
                         }
                         _state.value = ConnectionState.CONNECTED
-                        // A reconnected native client has an empty whisper target
-                        // set even though the密聊 targets (UID/channel keyed) are
-                        // still displayed — re-apply them before any audio flows.
-                        whisperTargetsProvider?.let { provider ->
-                            try {
-                                val targets = provider()
-                                c.setWhisperTargets(targets.clients, targets.channels, targets.groups)
-                                if (targets.clients.isNotEmpty() || targets.channels.isNotEmpty() ||
-                                    targets.groups.isNotEmpty()
-                                ) {
-                                    Log.i(TAG, "Whisper targets re-applied after connect")
-                                }
-                            } catch (e: Throwable) {
-                                Log.w(TAG, "Whisper target re-apply failed", e)
-                            }
-                        }
                         refreshState()
                         // The status is per connection as far as the server is
                         // concerned: a new native client logs in online, so the
@@ -631,14 +610,6 @@ class TsClient {
         }
     }
 
-    /**
-     * Install the callback that supplies the current whisper target set, so a
-     * reconnect can push it into the new native client.
-     */
-    fun setWhisperTargetsProvider(provider: (() -> WhisperVoiceTargets)?) {
-        whisperTargetsProvider = provider
-    }
-
     fun sendChannelMessage(msg: String) {
         launchNativeCommand("sendChannelMessage") {
             this.sendChannelMessage(msg)
@@ -657,33 +628,22 @@ class TsClient {
         }
     }
 
-    /**
-     * Route outgoing voice to an explicit whisper (密聊) target set. Empty
-     * arrays restore normal channel talk. Capture keeps calling [sendAudio]
-     * unchanged — the native side wraps each packet as C2SWhisper.
-     */
-    fun setWhisperTargets(clients: IntArray, channels: LongArray, groups: LongArray) {
-        launchNativeCommand("setWhisperTargets") {
-            this.setWhisperTargets(clients, channels, groups)
+    // The native executor serializes changes with PCM sends. Capture stays gated
+    // until the main thread receives a successful completion for this exact session.
+    internal fun routeVoice(targets: WhisperVoiceTargets, complete: (Boolean) -> Unit) {
+        val session = client
+        clientCoroutineScope.launch {
+            val success = if (session == null || session !== client) false else try {
+                session.setWhisperTargets(targets.clients, targets.channels, targets.groups)
+                true
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Voice routing failed", e)
+                false
+            }
+            withContext(kotlinx.coroutines.Dispatchers.Main) { complete(success && session === client) }
         }
     }
-
-    /**
-     * Apply a whisper target set and wait until the native client has it.
-     *
-     * Hold-to-whisper needs this ordering: routing first, microphone second.
-     * Unmuting before the native set is in place sends the first frames of the
-     * sentence to the channel, which is exactly what whispering must not do.
-     */
-    suspend fun setWhisperTargetsNow(clients: IntArray, channels: LongArray, groups: LongArray) =
-        withContext(nativeDispatcher) {
-            try {
-                client?.setWhisperTargets(clients, channels, groups)
-            } catch (e: Throwable) {
-                if (e is CancellationException) throw e
-                Log.w(TAG, "Whisper target apply failed", e)
-            }
-        }
 
     /**
      * Re-read the server group list. The native layer asks the server on every
@@ -747,9 +707,19 @@ class TsClient {
         _passwordRequiredFor.value = null
     }
 
-    fun sendAudio(data: ByteArray, codec: Int) {
+    internal fun sendAudio(
+        data: ByteArray,
+        codec: Int,
+        gate: TransmitGate,
+        frame: TransmitGate.Ticket,
+        stats: VoiceCounters,
+    ) {
+        val session = client ?: return
         launchNativeCommand("sendAudio") {
-            this.sendAudio(data, codec)
+            if (this === session && gate.accepts(frame)) {
+                sendAudio(data, codec)
+                stats.sent.incrementAndGet()
+            }
         }
     }
 
@@ -775,11 +745,12 @@ class TsClient {
             if (!force) awaitClientUpdateSlot()
             val value = pendingInputMuted ?: return@launch
             pendingInputMuted = null
-            if (value == lastSentInputMuted) return@launch
-            lastSentInputMuted = value
+            if (!force && value == lastSentInputMuted) return@launch
             lastClientUpdateAt = SystemClock.elapsedRealtime()
             try {
-                client?.setInputMuted(value)
+                val session = client ?: return@launch
+                session.setInputMuted(value)
+                lastSentInputMuted = value
             } catch (e: Throwable) {
                 if (e is CancellationException) throw e
                 Log.w(TAG, "setInputMuted failed", e)

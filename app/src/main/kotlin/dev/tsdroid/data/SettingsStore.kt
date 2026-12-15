@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.tsdroid.bridge.MicMode
 import dev.tsdroid.bridge.VadGate
+import dev.tsdroid.bridge.VoiceRoute
 import dev.tsdroid.service.KeepAliveScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -27,6 +28,9 @@ private val KEY_AUTO_LOAD_IMAGES = booleanPreferencesKey("auto_load_images")
 private val KEY_LANGUAGE = stringPreferencesKey("language")
 private val KEY_ENABLE_FLOATING_WINDOW = booleanPreferencesKey("enable_floating_window")
 private val KEY_KEEP_ALIVE = booleanPreferencesKey("keep_alive")
+private val KEY_ROUTE = stringPreferencesKey("voice_route")
+private val KEY_ECHO = booleanPreferencesKey("echo_cancellation")
+private val KEY_AGC = booleanPreferencesKey("automatic_gain")
 private val KEY_NOISE_SUPPRESSION = booleanPreferencesKey("noise_suppression")
 // Legacy key (this fork stored a plain PTT boolean before microphone modes
 // existed); kept only so pre-2.3 installs migrate to KEY_MIC_MODE.
@@ -165,6 +169,25 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setEnableFloatingWindow(enabled: Boolean) {
         context.settingsDataStore.edit { it[KEY_ENABLE_FLOATING_WINDOW] = enabled }
+    }
+
+    val voiceRoute = context.settingsDataStore.data.map { prefs ->
+        VoiceRoute.entries.firstOrNull { it.name == prefs[KEY_ROUTE] } ?: VoiceRoute.AUTO
+    }.distinctUntilChanged()
+
+    suspend fun setVoiceRoute(route: VoiceRoute) {
+        context.settingsDataStore.edit { it[KEY_ROUTE] = route.name }
+    }
+
+    val echoCancellation = context.settingsDataStore.data.map { it[KEY_ECHO] ?: true }
+    val automaticGain = context.settingsDataStore.data.map { it[KEY_AGC] ?: false }
+
+    suspend fun setEchoCancellation(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_ECHO] = enabled }
+    }
+
+    suspend fun setAutomaticGain(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_AGC] = enabled }
     }
 
     val noiseSuppression: Flow<Boolean> = context.settingsDataStore.data

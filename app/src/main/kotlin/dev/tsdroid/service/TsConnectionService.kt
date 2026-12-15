@@ -348,6 +348,18 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         avatarCache = AvatarCache(applicationContext.cacheDir)
         audioBridge = AudioBridge(applicationContext, tsClient)
         audioBridge.initialize()
+        val settings = SettingsStore(this)
+        settings.voiceRoute.onEach { audioBridge.preferRoute(it) }.launchIn(serviceScope)
+        kotlinx.coroutines.flow.combine(settings.echoCancellation, settings.noiseSuppression, settings.automaticGain) {
+            echo, noise, gain -> AudioBridge.Effects(echo, noise, gain)
+        }.onEach { audioBridge.effects = it }.launchIn(serviceScope)
+        settings.audioGain.onEach { audioBridge.gainFactor = it }.launchIn(serviceScope)
+        kotlinx.coroutines.flow.combine(settings.micMode, settings.micGain, settings.vadThresholdDb) {
+            mode, gain, threshold -> Triple(mode, gain, threshold)
+        }.onEach { (mode, gain, threshold) ->
+            audioBridge.configureInput(mode, gain, threshold)
+        }.launchIn(serviceScope)
+        audioBridge.isMuted.onEach { if (tsClient.isConnected) updateNotification() }.launchIn(serviceScope)
 
         // Load saved floating window position
         loadSavedPosition()
@@ -731,7 +743,10 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
     /** Put the user back into the channel they were in before the connection dropped. */
     private fun restoreChannelAfterReconnect(channelId: Long?) {
         channelRestoreJob?.cancel()
-        if (channelId == null) return
+        if (channelId == null) {
+            audioBridge.awaitChannel(waiting = false, confirmed = false)
+            return
+        }
         channelRestoreJob = serviceScope.launch {
             // Let the new session settle before moving.
             delay(RECONNECT_CHANNEL_RESTORE_DELAY_MS)
@@ -743,7 +758,10 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                 delay(RECONNECT_CHANNEL_RESTORE_DELAY_MS)
             }
             if (tsClient.isConnected) {
-                lastChannelId = currentChannelId() ?: channelId
+                val actual = currentChannelId()
+                // Never resume an open mic in a fallback lobby after a failed move.
+                audioBridge.awaitChannel(waiting = false, confirmed = actual == channelId)
+                lastChannelId = actual ?: channelId
                 saveCheckpoint()
             }
         }
@@ -820,7 +838,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                 }
                 if (!audioBridge.isCapturing.value && microphoneAllowed()) {
                     Log.w(TAG, "Capture is not running while connected; restarting it")
-                    audioBridge.startCapture(noiseSuppressionSetting())
+                    audioBridge.startCapture()
                 }
             }
         }
@@ -865,10 +883,10 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             }
             return
         }
-        serviceScope.launch { WhisperManager.beginHoldWithMic() }
+        WhisperManager.beginHoldWithMic(WhisperManager.Owner.OVERLAY)
     }
 
-    private fun stopOverlayWhisperTalk() = WhisperManager.endHoldWithMic()
+    private fun stopOverlayWhisperTalk() = WhisperManager.endHoldWithMic(WhisperManager.Owner.OVERLAY)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -1109,6 +1127,8 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             manualConnectPending = false
             return IllegalStateException(getString(R.string.error_service_start_failed))
         }
+        if (tsClient.isConnected || audioBridge.isCapturing.value) audioBridge.stopCapture()
+        WhisperManager.detach()
         sessionStatus = AwayStatus.ONLINE
         sessionAwayMessage = ""
         tsClient.forgetAway()
@@ -1149,8 +1169,14 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             tsClient.connect(address, identity, nickname, password)
             if (isStopping) throw kotlinx.coroutines.CancellationException("Service stopping")
             acquireWakeLock()
+            // Process resurrection has no trustworthy manual mute state. Restore listening
+            // only. An in-process reconnect may resume speech once its channel is confirmed.
+            val restoredProcess = isReconnect && sessionParams == null
+            audioBridge.awaitChannel(waiting = isReconnect, confirmed = !restoredProcess)
+            audioBridge.startSession()
+            WhisperManager.attach(tsClient, audioBridge)
             if (microphoneAllowed()) {
-                audioBridge.startCapture(noiseSuppressionSetting())
+                audioBridge.startCapture()
             } else {
                 // Deliberately not started, rather than started and refused: on Android 14 a
                 // foreground service that was rebuilt in the background has no microphone access,
@@ -1165,10 +1191,6 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             }
             // Start event loop
             tsClient.startEventLoop()
-            // 密聊 routing: the manager owns the target list and re-applies it to
-            // the native client on every connect, so an automatic reconnect does
-            // not silently drop the user's whisper list.
-            WhisperManager.attach(tsClient, audioBridge)
             null
         } catch (e: Throwable) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -1187,9 +1209,6 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
     fun disconnect() {
         disconnectAndStop()
     }
-
-    private suspend fun noiseSuppressionSetting(): Boolean =
-        runCatching { SettingsStore(this).noiseSuppression.first() }.getOrDefault(true)
 
     /**
      * A live voice connection must keep the CPU awake; without it some devices
@@ -1381,7 +1400,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             startServiceForeground()
         }
         if (tsClient.isConnected && microphoneAllowed() && !audioBridge.isCapturing.value) {
-            serviceScope.launch { audioBridge.startCapture(noiseSuppressionSetting()) }
+            serviceScope.launch { audioBridge.startCapture() }
         }
         updateNotification()
     }
@@ -1820,6 +1839,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         // release event with it. Closing here as well means the microphone can never be left open
         // by a hold nobody is holding any more.
         stopOverlayTalk()
+        stopOverlayWhisperTalk()
         overlayView?.let { view ->
             try {
                 // A window that disappears while its password field had the

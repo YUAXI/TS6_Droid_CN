@@ -19,7 +19,6 @@ import dev.tsdroid.bridge.IconCache
 import dev.tsdroid.bridge.MicMode
 import dev.tsdroid.bridge.TsClient
 import dev.tsdroid.bridge.TsFileEntry
-import dev.tsdroid.bridge.VadGate
 import dev.tsdroid.data.AwayStatus
 import dev.tsdroid.data.BookmarkStore
 import dev.tsdroid.data.MessageStore
@@ -292,9 +291,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     val micMode: StateFlow<MicMode> = settingsStore.micMode
         .stateIn(viewModelScope, SharingStarted.Eagerly, MicMode.PTT)
 
-    val vadThresholdDb: StateFlow<Float> = settingsStore.vadThresholdDb
-        .stateIn(viewModelScope, SharingStarted.Eagerly, VadGate.DEFAULT_THRESHOLD_DB)
-
     /** true = push-to-talk (hold), false = tap to toggle. */
     val isPttMode: StateFlow<Boolean> = micMode
         .map { it == MicMode.PTT }
@@ -311,6 +307,8 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     private var persistedMutedUids = emptySet<String>()
     private var userAudioAddress: String? = null
 
+    private val _micMuted = MutableStateFlow(true)
+    val micMuted = _micMuted.asStateFlow()
     private val _isOutputMuted = MutableStateFlow(false)
     val isOutputMuted: StateFlow<Boolean> = _isOutputMuted.asStateFlow()
 
@@ -336,12 +334,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     private val _unreadPrivate = MutableStateFlow<Map<String, Int>>(emptyMap())
     val unreadPrivate: StateFlow<Map<String, Int>> = _unreadPrivate.asStateFlow()
 
-    val audioGain: StateFlow<Float> = settingsStore.audioGain
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 1.0f)
-
-    val micGain: StateFlow<Float> = settingsStore.micGain
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 1.0f)
-
     val showLinkThumbnails: StateFlow<Boolean> = settingsStore.showLinkThumbnails
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -349,9 +341,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val enableFloatingWindow: StateFlow<Boolean> = settingsStore.enableFloatingWindow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
-
-    val noiseSuppression: StateFlow<Boolean> = settingsStore.noiseSuppression
         .stateIn(viewModelScope, SharingStarted.Eagerly, true)
 
     // File manager state
@@ -458,14 +447,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
             tsClient = service.tsClient
             audioBridge = service.audioBridge
             audioBridge?.setMutedUserIds(_mutedUserIds.value)
-            audioBridge?.setMicMode(micMode.value)
-            audioBridge?.setVadThresholdDb(vadThresholdDb.value)
-            viewModelScope.launch {
-                settingsStore.micMode.collect { audioBridge?.setMicMode(it) }
-            }
-            viewModelScope.launch {
-                settingsStore.vadThresholdDb.collect { audioBridge?.setVadThresholdDb(it) }
-            }
             connectionService = service
             viewModelScope.launch { service.avatarCache.avatars.collect { _avatars.value = it } }
             _awayStatus.value = service.sessionStatus
@@ -562,25 +543,8 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                     if (stored.unreadPrivate.isNotEmpty()) _unreadPrivate.value = stored.unreadPrivate
                 }
             }
-            // Start audio capture if not already running. The bridge owns its own
-            // capture scope, so the mic is no longer cancelled with this ViewModel.
-            if (!service.audioBridge.isCapturing.value) {
-                service.audioBridge.startCapture(noiseSuppression.value)
-            }
-            // Apply persisted audio gain
-            service.audioBridge.gainFactor = audioGain.value
-            // Observe audio gain changes and apply live
             viewModelScope.launch {
-                audioGain.collect { gain ->
-                    service.audioBridge.gainFactor = gain
-                }
-            }
-            // Apply persisted mic gain
-            service.audioBridge.micGainFactor = micGain.value
-            viewModelScope.launch {
-                micGain.collect { gain ->
-                    service.audioBridge.micGainFactor = gain
-                }
+                service.audioBridge.isMuted.collect { _micMuted.value = it }
             }
             // Observe audio state for local talking status
             viewModelScope.launch {
@@ -1021,12 +985,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         // ONLINE <-> AWAY must not send a mute command on top of the status one.
         if ((previous == AwayStatus.DND) != (status == AwayStatus.DND)) {
             audioBridge?.setForcedMuted(status == AwayStatus.DND)
-            if (status != AwayStatus.DND) {
-                // Leaving DND: back to whatever the current mic mode rests at
-                // (muted in push-to-talk, open in voice activation) — unmuting
-                // blindly here would open the microphone behind the user's back.
-                audioBridge?.setMuted(isPttMode.value)
-            }
         }
         viewModelScope.launch { tsClient?.setAway(status.away, status.message(message)) }
     }
@@ -1045,11 +1003,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
             .toList()
     }
 
-    fun setAudioGain(gain: Float) {
-        audioBridge?.gainFactor = gain
-        viewModelScope.launch { settingsStore.setAudioGain(gain) }
-    }
-
     fun setShowLinkThumbnails(enabled: Boolean) {
         viewModelScope.launch { settingsStore.setShowLinkThumbnails(enabled) }
     }
@@ -1062,18 +1015,16 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { settingsStore.setEnableFloatingWindow(enabled) }
     }
 
-    fun setNoiseSuppression(enabled: Boolean) {
-        viewModelScope.launch { settingsStore.setNoiseSuppression(enabled) }
-    }
-
     fun toggleVoiceMode() {
         // Quick toggle between hold-to-talk and an open microphone; the full
         // three-way choice (including voice activation) lives in Settings.
         val newMode = if (isPttMode.value) MicMode.OPEN else MicMode.PTT
         viewModelScope.launch { settingsStore.setMicMode(newMode) }
-        // When switching to PTT mode, mute. When switching to an open mic, unmute.
-        audioBridge?.setMuted(newMode == MicMode.PTT)
     }
+
+    internal fun voiceDiagnostics() = audioBridge?.diagnostics()
+
+    fun toggleMicrophone() { audioBridge?.toggleMute() }
 
     fun toggleOutputMute() {
         audioBridge?.toggleOutputMute()
@@ -1167,7 +1118,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setPushToTalk(pressed: Boolean) {
-        // Only changes mute state, NOT isPttMode — avoids UI recomposition swap
+        if (!isPttMode.value) return
         audioBridge?.setMuted(!pressed)
     }
 
@@ -1181,13 +1132,11 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
      * @return false when the whisper list is empty — the caller shows the hint
      */
     fun beginWhisperHold(): Boolean {
-        if (!WhisperManager.canHold) return false
-        viewModelScope.launch { WhisperManager.beginHoldWithMic() }
-        return true
+        return WhisperManager.beginHoldWithMic(WhisperManager.Owner.SCREEN)
     }
 
     /** Close the microphone first, then drop the whisper routing. */
-    fun endWhisperHold() = WhisperManager.endHoldWithMic()
+    fun endWhisperHold() = WhisperManager.endHoldWithMic(WhisperManager.Owner.SCREEN)
 
     /**
      * Rename ourselves for this session only (`clientupdate client_nickname`).
@@ -1583,7 +1532,6 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         // keeps the status and re-applies it (see the state collector above).
         tsClient?.forgetAway()
         _awayStatus.value = AwayStatus.ONLINE
-        audioBridge?.setForcedMuted(false)
         connectionService?.disconnect()
     }
 

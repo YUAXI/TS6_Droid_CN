@@ -66,6 +66,12 @@ public class OpusCodec implements AutoCloseable {
         return nativeDecode(nativePtr, data, false);
     }
 
+    /** Request the preceding frame from the next packet. Opus uses PLC if no FEC is present. */
+    public byte[] decodePrevious(byte[] nextPacket) {
+        checkNotClosed();
+        return nativeDecode(nativePtr, nextPacket, true);
+    }
+
     /**
      * Get the audio configuration used by this codec.
      */

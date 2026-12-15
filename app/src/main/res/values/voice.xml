@@ -1,0 +1,32 @@
+<resources>
+    <string name="voice_route_failed">Échec du routage vocal. Microphone bloqué jusqu’au rétablissement de la sortie.</string>
+    <string name="route_title">Périphérique audio</string>
+    <string name="route_auto">Auto</string>
+    <string name="route_speaker">Haut-parleur</string>
+    <string name="route_ear">Écouteur</string>
+    <string name="route_wired">Filaire / USB</string>
+    <string name="route_bt">Bluetooth</string>
+    <string name="route_hint">Si le périphérique est absent, le mode auto privilégie le casque filaire, puis le Bluetooth et enfin la sortie multimédia.</string>
+    <string name="voice_aec">Annulation d’écho</string>
+    <string name="voice_agc">Contrôle automatique du gain</string>
+    <string name="voice_fx_hint">Les effets dépendent de votre appareil. Consultez le diagnostic pendant un appel.</string>
+    <string name="voice_diagnostics">Diagnostic audio</string>
+    <string name="voice_rx">Paquets reçus</string>
+    <string name="voice_gaps">Paquets manquants</string>
+    <string name="voice_drops">Paquets écartés</string>
+    <string name="voice_fec">Tentatives FEC</string>
+    <string name="voice_buffer">Tampon cible maximal</string>
+    <string name="voice_errors">Erreurs encodage / décodage / lecture</string>
+    <string name="voice_effects">Effets actifs</string>
+    <string name="voice_output">Sortie audio</string>
+    <string name="voice_input">Entrée audio</string>
+    <string name="voice_device_mic">Micro intégré</string>
+    <string name="voice_note">Compteurs réinitialisés à la reconnexion. Les pauses peuvent créer des écarts. La durée du tampon ne représente pas la latence totale.</string>
+    <string name="voice_tx">Trames envoyées au client natif</string>
+    <string name="voice_gate">Transmission</string>
+    <string name="voice_block">En pause</string>
+    <string name="voice_ready">Micro ouvert</string>
+    <string name="voice_private">Chuchotement</string>
+    <string name="voice_idle">Inactif</string>
+    <string name="voice_failed">Échec du routage, émission bloquée</string>
+</resources>

@@ -11,6 +11,7 @@
     <!-- AudioManager.setMode(IN_COMMUNICATION) / setCommunicationDevice 必需：
          语音通话流路由、通话音量刻度与蓝牙 SCO 自动切换都依赖它 -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />

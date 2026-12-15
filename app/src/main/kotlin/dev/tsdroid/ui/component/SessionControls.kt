@@ -39,7 +39,7 @@ internal fun SessionHeader(
     chat: Boolean, onWallpaper: () -> Unit, peerAvatar: ImageBitmap?,
     title: String, subtitle: String, inPanel: Boolean, status: AwayStatus, outputMuted: Boolean,
     onBack: () -> Unit, onStatus: () -> Unit, onOutput: () -> Unit,
-    onInfo: () -> Unit, onFiles: () -> Unit, onMode: () -> Unit, onDisconnect: () -> Unit,
+    onAudio: () -> Unit, onInfo: () -> Unit, onFiles: () -> Unit, onMode: () -> Unit, onDisconnect: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val floating = if (chat) Modifier.background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = .9f), CircleShape)
@@ -118,6 +118,7 @@ internal fun SessionHeader(
                     }
                     MenuAction(R.string.server_info, AppIcons.Info) { menu = false; onInfo() }
                     MenuAction(R.string.file_manager, AppIcons.File) { menu = false; onFiles() }
+                    MenuAction(R.string.voice_diagnostics, AppIcons.MicOn) { menu = false; onAudio() }
                     MenuAction(R.string.voice_mode_switch, AppIcons.Tune, status != AwayStatus.DND) {
                         menu = false
                         onMode()
@@ -145,6 +146,7 @@ internal fun SessionDock(
     channelUnread: Int,
     privateUnread: Int,
     ptt: Boolean,
+    micMuted: Boolean,
     dnd: Boolean,
     whisperCount: Int,
     whisperNames: String?,
@@ -209,7 +211,7 @@ internal fun SessionDock(
                     .background(when { dnd -> disabled; live -> Color(0xFF007961); else -> scheme.primary })
                     .then(when {
                         dnd -> Modifier
-                        ptt -> Modifier.holdVoice(held == null || live) { down ->
+                        ptt && (micMuted || live) -> Modifier.holdVoice(held == null || live) { down ->
                             held = if (down) 0 else null
                             onTalk(down)
                         }
@@ -219,12 +221,13 @@ internal fun SessionDock(
             ) {
                 val tint = when { dnd -> scheme.onSurfaceVariant; live -> Color.White; else -> scheme.onPrimary }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    Icon(if (dnd || !ptt) AppIcons.MicOff else AppIcons.MicOn, null, Modifier.size(17.dp), tint)
+                    Icon(if (dnd || !micMuted) AppIcons.MicOff else AppIcons.MicOn, null, Modifier.size(17.dp), tint)
                     Spacer(Modifier.width(3.dp))
                     Text(stringResource(when {
                         dnd -> R.string.away_status_dnd
                         live -> R.string.on_air
-                        ptt -> R.string.hold_channel
+                        ptt && micMuted -> R.string.hold_channel
+                        micMuted -> R.string.unmute_mic
                         else -> R.string.mute
                     }), color = tint, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
