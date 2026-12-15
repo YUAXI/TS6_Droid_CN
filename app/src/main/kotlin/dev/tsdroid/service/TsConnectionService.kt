@@ -353,6 +353,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         kotlinx.coroutines.flow.combine(settings.echoCancellation, settings.noiseSuppression, settings.automaticGain) {
             echo, noise, gain -> AudioBridge.Effects(echo, noise, gain)
         }.onEach { audioBridge.effects = it }.launchIn(serviceScope)
+        settings.speechBoost.onEach { audioBridge.speechBoost = it }.launchIn(serviceScope)
         settings.audioGain.onEach { audioBridge.gainFactor = it }.launchIn(serviceScope)
         kotlinx.coroutines.flow.combine(settings.micMode, settings.micGain, settings.vadThresholdDb) {
             mode, gain, threshold -> Triple(mode, gain, threshold)

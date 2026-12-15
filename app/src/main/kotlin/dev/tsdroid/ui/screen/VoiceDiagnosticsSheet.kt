@@ -16,6 +16,7 @@ import dev.tsdroid.data.SettingsStore
 import dev.tsdroid.han.R
 import dev.tsdroid.ui.component.GlassBottomSheet
 import dev.tsdroid.viewmodel.ServerViewModel
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 
@@ -26,7 +27,7 @@ internal fun VoiceDiagnosticsSheet(model: ServerViewModel, settings: SettingsSto
         flow {
             while (true) {
                 emit(model.voiceDiagnostics())
-                delay(1000)
+                delay(200)
             }
         }
     }
@@ -50,9 +51,16 @@ internal fun VoiceDiagnosticsSheet(model: ServerViewModel, settings: SettingsSto
                 Metric(R.string.voice_gate, stringResource(state))
                 Metric(R.string.voice_input, device(info.input))
                 Metric(R.string.voice_output, device(info.output))
+                Metric(R.string.mic_gain, stringResource(R.string.gain_percent, (info.manualGain * 100).roundToInt()))
+                Metric(R.string.voice_capture_db, info.levels?.inputDb?.let { "$it dBFS" } ?: "—")
+                Metric(R.string.voice_encode_db, info.levels?.outputDb?.let { "$it dBFS" } ?: "—")
+                Text(stringResource(R.string.voice_meter_note), Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.bodySmall)
                 val active = info.effects?.let {
                     listOfNotNull(if (it.aec) "AEC" else null, if (it.ns) "NS" else null,
-                        if (it.agc) "AGC" else null).joinToString(" · ")
+                        if (it.agc) "AGC" else null,
+                        if (info.softwareBoost) stringResource(R.string.voice_boost) else null,
+                    ).joinToString(" · ")
                 }
                 Metric(R.string.voice_effects, active?.ifBlank { "—" } ?: "—")
                 HorizontalDivider(Modifier.padding(16.dp))

@@ -29,4 +29,9 @@
     <string name="voice_private">Whisper</string>
     <string name="voice_idle">Inactive</string>
     <string name="voice_failed">Routing failed, transmission blocked</string>
+    <string name="voice_boost">Software voice boost</string>
+    <string name="voice_boost_tip">Adds up to 15 dB for quiet speech. Defaults on at 300% mic gain or more until you choose a setting. Paused when system AGC is active or mic gain is below 100%.</string>
+    <string name="voice_capture_db">Capture level</string>
+    <string name="voice_encode_db">Pre-encode level</string>
+    <string name="voice_meter_note">Highest frame RMS over 200 ms. Closer to 0 is louder. A dash means no input or no encoded frames.</string>
 </resources>

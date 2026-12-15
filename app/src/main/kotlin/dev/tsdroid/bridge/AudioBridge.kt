@@ -170,6 +170,8 @@ class AudioBridge(
 
     internal data class Effects(val aec: Boolean = true, val ns: Boolean = true, val agc: Boolean = false)
     @Volatile internal var effects = Effects()
+    @Volatile internal var speechBoost = false
+    @Volatile private var levelReading: MicLevels.Reading? = null
     @Volatile private var activeEffects = Effects(false, false, false)
 
     /** Set by the audio-recording callback when the system silences/reroutes us. */
@@ -458,16 +460,31 @@ class AudioBridge(
         var codec: OpusCodec? = null
         try {
             val vadGate = VadGate()
+            val leveler = SpeechLeveler()
+            val levels = MicLevels()
             var previous: TransmitGate.Ticket? = null
             val buffer = ShortArray(FRAME_SIZE_SAMPLES)
             val encoderInput = ByteArray(FRAME_SIZE_BYTES)
             var silentFrames = 0
             var emptyReads = 0
             var framesInSession = 0
+            var lastManualGain = -1f
+            var lastBoost = false
 
             while (isLoopActive() && isCurrentGeneration(generation) && _isCapturing.value) {
                 if (handle.applied != effects) applyEffects(handle)
                 val ticket = transmit.ticket
+                val micGain = micGainFactor
+                val boost = SpeechLeveler.enabled(speechBoost, activeEffects.agc, micGain)
+                if (lastManualGain != micGain || lastBoost != boost) {
+                    // Only settings are logged. Speech levels stay in the in-memory meter.
+                    Log.i(TAG, "Mic gain: manual=$micGain softwareBoost=$boost systemAgc=${activeEffects.agc}")
+                    lastManualGain = micGain
+                    lastBoost = boost
+                    leveler.reset()
+                    levels.reset()
+                    levelReading = null
+                }
                 if (previous !== ticket) {
                     // The hardware ring may contain samples from before the switch.
                     // Drain only what is already buffered; never wait for a new frame.
@@ -480,6 +497,9 @@ class AudioBridge(
                         }
                     }
                     vadGate.reset()
+                    leveler.reset()
+                    levels.reset()
+                    levelReading = null
                     silentFrames = 0
                     previous = ticket
                     codec?.close()
@@ -530,7 +550,7 @@ class AudioBridge(
                     // Microphone gain is applied before the VAD gate and the encoder
                     // so "turn it up and be heard" behaves the same in every mic mode.
                     // (micGainFactor == 0 means the user pulled the slider to 0%.)
-                    val micGain = micGainFactor
+                    levels.capture(buffer)
                     if (micGain != 1f) {
                         for (i in 0 until read) {
                             // softClip keeps a boosted signal from wrapping around
@@ -560,34 +580,27 @@ class AudioBridge(
                     }
 
                     val encoder = codec ?: OpusCodec(audioConfig).also { codec = it }
-                    if (ticket.mode == MicMode.VAD && ticket.route == TransmitGate.Route.CHANNEL) {
-                        // Voice activation: the gate — not this loop — decides which
-                        // frames leave the device, and it replays the pre-roll so a
-                        // word onset that started below the threshold is not clipped.
-                        vadGate.openThresholdDb = vadThresholdDb
-                        val toSend = vadGate.process(buffer, SystemClock.elapsedRealtime())
-                        if (toSend != null) {
-                            for (frame in toSend) {
-                                try {
-                                    tsClient.sendAudio(encoder.encode(shortsToBytes(frame, encoderInput)),
-                                        CODEC_OPUS_VOICE, transmit, ticket, counters)
-                                } catch (e: Exception) {
-                                    reportEncodeError(e)
-                                }
-                            }
-                        }
-                        _isLocalVoiceActive.value = vadGate.isActive
-                    } else {
-                        _isLocalVoiceActive.value = rms > 150.0 // Adjusted threshold for voice activity
-
-                        val pcmBytes = shortsToBytes(buffer, encoderInput)
+                    fun send(frame: ShortArray) {
+                        if (!transmit.accepts(ticket)) return
+                        leveler.apply(frame, boost)
                         try {
-                            val encoded = encoder.encode(pcmBytes)
+                            val encoded = encoder.encode(shortsToBytes(frame, encoderInput))
+                            levels.encoded(frame)
                             tsClient.sendAudio(encoded, CODEC_OPUS_VOICE, transmit, ticket, counters)
                         } catch (e: Exception) {
                             reportEncodeError(e)
                         }
                     }
+                    if (ticket.mode == MicMode.VAD && ticket.route == TransmitGate.Route.CHANNEL) {
+                        vadGate.openThresholdDb = vadThresholdDb
+                        val toSend = vadGate.process(buffer, SystemClock.elapsedRealtime())
+                        if (toSend == null) leveler.reset() else for (frame in toSend) send(frame)
+                        _isLocalVoiceActive.value = vadGate.isActive
+                    } else {
+                        _isLocalVoiceActive.value = rms > 150.0
+                        send(buffer)
+                    }
+                    levels.next()?.let { levelReading = it }
                 } else {
                     silentFrames = 0
                     vadGate.reset()
@@ -622,6 +635,7 @@ class AudioBridge(
 
     /** Nothing is being transmitted, so the meter reads zero — immediately. */
     private fun resetInputLevel() {
+        levelReading = null
         smoothedLevel = 0f
         levelFrameCount = 0
         if (_inputLevel.value != 0f) _inputLevel.value = 0f
@@ -1018,6 +1032,7 @@ class AudioBridge(
 
     internal data class Diagnostics(
         val input: Int?, val output: Int?, val effects: Effects?, val ticket: TransmitGate.Ticket,
+        val levels: MicLevels.Reading?, val manualGain: Float, val softwareBoost: Boolean,
         val sent: Long, val received: Long, val missing: Long, val dropped: Long, val fec: Long,
         val bufferMs: Int?, val encodeErrors: Long, val decodeErrors: Long, val playbackErrors: Long,
     )
@@ -1029,6 +1044,8 @@ class AudioBridge(
             runCatching { handle?.record?.routedDevice?.type }.getOrNull(),
             runCatching { audioTrack?.routedDevice?.type }.getOrNull(),
             activeEffects.takeIf { handle != null }, transmit.ticket,
+            levelReading.takeIf { handle != null && !transmit.ticket.muted }, micGainFactor,
+            handle != null && SpeechLeveler.enabled(speechBoost, activeEffects.agc, micGainFactor),
             stats.sent.get(), stats.received.get(), stats.missing.get(), stats.discarded.get(),
             stats.fecAttempts.get(), userQueues.values.maxOfOrNull { it.targetMs },
             stats.encodeErrors.get(), stats.decodeErrors.get(), stats.playbackErrors.get(),

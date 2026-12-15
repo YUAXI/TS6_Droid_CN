@@ -610,6 +610,7 @@ internal fun VoiceDeviceControls(settings: SettingsStore) {
     val selected by settings.voiceRoute.collectAsStateWithLifecycle(initialValue = VoiceRoute.AUTO)
     val echo by settings.echoCancellation.collectAsStateWithLifecycle(initialValue = true)
     val noise by settings.noiseSuppression.collectAsStateWithLifecycle(initialValue = true)
+    val boost by settings.speechBoost.collectAsStateWithLifecycle(initialValue = false)
     val agc by settings.automaticGain.collectAsStateWithLifecycle(initialValue = false)
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -636,6 +637,9 @@ internal fun VoiceDeviceControls(settings: SettingsStore) {
     SettingsSwitchRow(stringResource(R.string.noise_suppression), noise) { scope.launch { settings.setNoiseSuppression(it) } }
     SettingsSwitchRow(stringResource(R.string.voice_agc), agc) { scope.launch { settings.setAutomaticGain(it) } }
     Text(stringResource(R.string.voice_fx_hint), Modifier.padding(horizontal = 16.dp),
+        style = MaterialTheme.typography.bodySmall)
+    SettingsSwitchRow(stringResource(R.string.voice_boost), boost) { scope.launch { settings.setSpeechBoost(it) } }
+    Text(stringResource(R.string.voice_boost_tip), Modifier.padding(horizontal = 16.dp),
         style = MaterialTheme.typography.bodySmall)
 }
 

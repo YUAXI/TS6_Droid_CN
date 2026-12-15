@@ -29,4 +29,9 @@
     <string name="voice_private">Chuchotement</string>
     <string name="voice_idle">Inactif</string>
     <string name="voice_failed">Échec du routage, émission bloquée</string>
+    <string name="voice_boost">Amplification logicielle de la voix</string>
+    <string name="voice_boost_tip">Ajoute jusqu’à 15 dB aux voix faibles. Activée par défaut dès 300 % de gain micro, sauf choix manuel. Suspendue si le gain système automatique est actif ou si le gain micro est inférieur à 100 %.</string>
+    <string name="voice_capture_db">Niveau capté</string>
+    <string name="voice_encode_db">Niveau avant encodage</string>
+    <string name="voice_meter_note">Niveau RMS maximal sur 200 ms. Plus la valeur approche de 0, plus le son est fort. Un tiret indique une entrée inactive ou une absence de trames encodées.</string>
 </resources>

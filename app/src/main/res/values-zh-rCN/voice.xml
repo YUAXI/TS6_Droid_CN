@@ -29,4 +29,9 @@
     <string name="voice_private">密聊</string>
     <string name="voice_idle">未激活</string>
     <string name="voice_failed">路由失败，已阻止发送</string>
+    <string name="voice_boost">软件人声增益</string>
+    <string name="voice_boost_tip">轻声说话时最多额外提升 15 dB。麦克风增益达到 300% 时默认开启，手动选择后按你的设置执行。系统自动增益生效或麦克风增益低于 100% 时暂停。</string>
+    <string name="voice_capture_db">采集电平</string>
+    <string name="voice_encode_db">编码前电平</string>
+    <string name="voice_meter_note">每 200 毫秒显示一次最高帧平均电平。数值越接近 0，声音越大。未开麦或没有编码时显示横线。</string>
 </resources>

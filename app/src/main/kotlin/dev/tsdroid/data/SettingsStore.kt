@@ -30,6 +30,7 @@ private val KEY_ENABLE_FLOATING_WINDOW = booleanPreferencesKey("enable_floating_
 private val KEY_KEEP_ALIVE = booleanPreferencesKey("keep_alive")
 private val KEY_ROUTE = stringPreferencesKey("voice_route")
 private val KEY_ECHO = booleanPreferencesKey("echo_cancellation")
+private val KEY_SPEECH_BOOST = booleanPreferencesKey("speech_boost")
 private val KEY_AGC = booleanPreferencesKey("automatic_gain")
 private val KEY_NOISE_SUPPRESSION = booleanPreferencesKey("noise_suppression")
 // Legacy key (this fork stored a plain PTT boolean before microphone modes
@@ -180,6 +181,14 @@ class SettingsStore(private val context: Context) {
     }
 
     val echoCancellation = context.settingsDataStore.data.map { it[KEY_ECHO] ?: true }
+    val speechBoost = context.settingsDataStore.data.map { prefs ->
+        prefs[KEY_SPEECH_BOOST] ?: ((prefs[KEY_MIC_GAIN] ?: 1f) >= 3f)
+    }.distinctUntilChanged()
+
+    suspend fun setSpeechBoost(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_SPEECH_BOOST] = enabled }
+    }
+
     val automaticGain = context.settingsDataStore.data.map { it[KEY_AGC] ?: false }
 
     suspend fun setEchoCancellation(enabled: Boolean) {
