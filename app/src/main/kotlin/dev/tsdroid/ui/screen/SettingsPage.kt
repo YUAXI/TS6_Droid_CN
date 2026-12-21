@@ -14,10 +14,13 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -28,29 +31,35 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.mikepenz.markdown.m3.Markdown
 import dev.tsdroid.bridge.IdentityFileStore
 import dev.tsdroid.bridge.MicMode
 import dev.tsdroid.bridge.VadGate
 import dev.tsdroid.bridge.VoiceRoute
 import dev.tsdroid.data.Appearance
 import dev.tsdroid.data.SettingsStore
+import dev.tsdroid.data.ThemeAccent
+import dev.tsdroid.data.appLanguage
+import dev.tsdroid.han.BuildConfig
 import dev.tsdroid.han.R
 import dev.tsdroid.ui.component.AppCard
 import dev.tsdroid.ui.component.ChatPatternPicker
 import dev.tsdroid.ui.component.GlassDialog
+import dev.tsdroid.ui.component.LocalAppUpdates
 import dev.tsdroid.ui.icon.AppIcons
 import dev.tsdroid.ui.theme.LocalAppearance
-import dev.tsdroid.ui.theme.accents
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -67,31 +76,18 @@ fun SettingsPage(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settingsStore = remember { SettingsStore(context) }
-    val receivedPreviews by settingsStore.receivedPreviews.collectAsStateWithLifecycle(initialValue = false)
-    val showLinkThumbnails by settingsStore.showLinkThumbnails.collectAsStateWithLifecycle(initialValue = false)
-    val autoLoadImages by settingsStore.autoLoadImages.collectAsStateWithLifecycle(initialValue = false)
-    // Default matches the store default (enabled) so the switch does not
-    // flash off→on on first composition.
-    val enableFloatingWindow by settingsStore.enableFloatingWindow.collectAsStateWithLifecycle(initialValue = true)
-    // Default matches the store default (enabled) so the switch does not flash off→on.
-    val keepAlive by settingsStore.keepAlive.collectAsStateWithLifecycle(initialValue = true)
-    val audioGain by settingsStore.audioGain.collectAsStateWithLifecycle(initialValue = 1.0f)
-    val micGain by settingsStore.micGain.collectAsStateWithLifecycle(initialValue = 1.0f)
-    val micMode by settingsStore.micMode.collectAsStateWithLifecycle(initialValue = MicMode.PTT)
-    val vadThreshold by settingsStore.vadThresholdDb.collectAsStateWithLifecycle(initialValue = VadGate.DEFAULT_THRESHOLD_DB)
-
     val languageOptions = listOf(
         "zh" to stringResource(R.string.language_simplified_chinese),
         "en" to stringResource(R.string.language_english),
         "fr" to stringResource(R.string.language_french),
     )
-    val selectedLanguageTag by settingsStore.language.collectAsStateWithLifecycle(initialValue = "zh")
+    val selectedLanguageTag by appLanguage.current.collectAsStateWithLifecycle()
     val selectedLanguageLabel = languageOptions.firstOrNull { it.first == selectedLanguageTag }?.second
         ?: stringResource(R.string.language_simplified_chinese)
     var languageMenuExpanded by remember { mutableStateOf(false) }
     var pendingLanguageTag by remember { mutableStateOf<String?>(null) }
     var showLogViewer by remember { mutableStateOf(false) }
-    val activity = context as? Activity
+    val activity = LocalView.current.context as? Activity
 
     pendingLanguageTag?.let { languageTag ->
         val label = languageOptions.firstOrNull { it.first == languageTag }?.second ?: languageTag
@@ -113,8 +109,12 @@ fun SettingsPage(
             confirmButton = {
                 TextButton(onClick = {
                     scope.launch {
-                        settingsStore.setLanguage(languageTag)
-                        activity?.recreate()
+                        try {
+                            settingsStore.setLanguage(languageTag)
+                            activity?.recreate()
+                        } catch (_: java.io.IOException) {
+                            Toast.makeText(context, R.string.language_save_failed, Toast.LENGTH_SHORT).show()
+                        }
                     }
                     pendingLanguageTag = null
                 }) {
@@ -131,7 +131,8 @@ fun SettingsPage(
     // ── 身份导出/导入 ──
     val identityStore = remember { IdentityFileStore(context) }
     var identityUid by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(section) {
+        if (section != R.string.identity_section) return@LaunchedEffect
         identityUid = withContext(Dispatchers.IO) { identityStore.readUniqueId() }
     }
     val exportIdentityLauncher = rememberLauncherForActivityResult(
@@ -209,18 +210,7 @@ fun SettingsPage(
                                     }
                                 }
                                 Text(stringResource(R.string.theme_accent), style = MaterialTheme.typography.labelLarge)
-                                val names = listOf(R.string.theme_blue, R.string.theme_violet, R.string.theme_teal, R.string.theme_rose)
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                    accents.forEachIndexed { i, color ->
-                                        val name = stringResource(names[i])
-                                        IconButton(onClick = { update(prefs.copy(accent = i)) },
-                                            modifier = Modifier.semantics { contentDescription = name }) {
-                                            Box(Modifier.size(34.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
-                                                if (prefs.accent == i) Icon(AppIcons.Confirm, null, tint = Color.White)
-                                            }
-                                        }
-                                    }
-                                }
+                                AccentPicker(prefs.accent) { update(prefs.copy(accent = it)) }
                                 PreferenceSlider(R.string.theme_radius, prefs.radius, 12..30, " dp") {
                                     update(prefs.copy(radius = it))
                                 }
@@ -244,6 +234,7 @@ fun SettingsPage(
                         }
                     }
                     R.string.overlay_title -> {
+                        val enableFloatingWindow by settingsStore.enableFloatingWindow.collectAsStateWithLifecycle(initialValue = true)
                         AppCard(Modifier.fillMaxWidth()) {
                             Column {
                                 // 悬浮窗
@@ -283,6 +274,10 @@ fun SettingsPage(
                         OverlaySample()
                     }
                     R.string.section_audio -> {
+                        val audioGain by settingsStore.audioGain.collectAsStateWithLifecycle(initialValue = 1.0f)
+                        val micGain by settingsStore.micGain.collectAsStateWithLifecycle(initialValue = 1.0f)
+                        val micMode by settingsStore.micMode.collectAsStateWithLifecycle(initialValue = MicMode.PTT)
+                        val vadThreshold by settingsStore.vadThresholdDb.collectAsStateWithLifecycle(initialValue = VadGate.DEFAULT_THRESHOLD_DB)
                         // ── 音频 ──
                         AppCard(
                             modifier = Modifier.fillMaxWidth(),
@@ -415,6 +410,9 @@ fun SettingsPage(
                         }
                     }
                     R.string.section_chat -> {
+                        val receivedPreviews by settingsStore.receivedPreviews.collectAsStateWithLifecycle(initialValue = true)
+                        val showLinkThumbnails by settingsStore.showLinkThumbnails.collectAsStateWithLifecycle(initialValue = true)
+                        val autoLoadImages by settingsStore.autoLoadImages.collectAsStateWithLifecycle(initialValue = true)
                         // ── 聊天 ──
                         AppCard(
                             modifier = Modifier.fillMaxWidth(),
@@ -452,7 +450,7 @@ fun SettingsPage(
 
                                 // 在卡片内展开三个语言选项。
                                 SettingsClickableRow(
-                                    label = stringResource(R.string.language_change_title),
+                                    label = stringResource(R.string.app_language),
                                     onClick = { languageMenuExpanded = !languageMenuExpanded },
                                     trailing = {
                                         Text(
@@ -469,14 +467,14 @@ fun SettingsPage(
                                             selected = tag == selectedLanguageTag,
                                             onClick = {
                                                 languageMenuExpanded = false
-                                                pendingLanguageTag = tag
+                                                if (tag != selectedLanguageTag) pendingLanguageTag = tag
                                             },
                                         )
                                     }
                                 }
 
                                 // 检查更新
-                                UpdateCheckRow(context)
+                                UpdateCheckRow()
 
                                 // 诊断日志 — reads this process's own logcat, so it also covers
                                 // the native tslib output; the viewer handles refresh itself.
@@ -495,6 +493,7 @@ fun SettingsPage(
                         }
                     }
                     else -> {
+                        val keepAlive by settingsStore.keepAlive.collectAsStateWithLifecycle(initialValue = true)
                         AppCard(Modifier.fillMaxWidth()) {
                             Column {
                                 SectionLink(AppIcons.Palette, R.string.app_theme, onSection)
@@ -523,7 +522,7 @@ fun SettingsPage(
                                 SectionLink(AppIcons.Tune, R.string.section_more, onSection)
                             }
                         }
-                        val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+                        val version = BuildConfig.VERSION_NAME
                         Text("TS6 Droid v$version", Modifier.align(Alignment.CenterHorizontally),
                             style = MaterialTheme.typography.bodySmall)
                         Spacer(Modifier.height(86.dp).navigationBarsPadding())
@@ -710,6 +709,48 @@ private fun SettingsClickableRow(
 
 
 @Composable
+private fun AccentPicker(selected: ThemeAccent, onSelect: (ThemeAccent) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
+        val minWidth = 72.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val capacity = (maxWidth / minWidth).toInt().coerceAtLeast(1)
+        val columns = if (capacity >= ThemeAccent.entries.size) ThemeAccent.entries.size else minOf(4, capacity)
+        val cellWidth = maxWidth / columns
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            ThemeAccent.entries.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    row.forEach { accent ->
+                        val active = selected == accent
+                        Column(
+                            Modifier.width(cellWidth)
+                                .clip(MaterialTheme.shapes.medium)
+                                .selectable(active, role = Role.RadioButton) { onSelect(accent) }
+                                .padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                Modifier.size(34.dp).background(Color(accent.light), CircleShape)
+                                    .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = .22f), CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (active) Icon(AppIcons.Confirm, null, Modifier.size(20.dp), tint = Color.White)
+                            }
+                            Text(
+                                text = stringResource(accent.label),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun LanguageOptionRow(
     label: String,
     selected: Boolean,
@@ -751,118 +792,24 @@ private fun canDrawOverlays(context: Context): Boolean =
 // ── 检查更新 ──
 
 @Composable
-private fun UpdateCheckRow(context: Context) {
-    val scope = rememberCoroutineScope()
-    val versionName = try {
-        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
-    } catch (_: Exception) { "" }
-    var isCheckingUpdate by remember { mutableStateOf(false) }
-    var updateInfo by remember { mutableStateOf<dev.tsdroid.update.UpdateInfo?>(null) }
-    var updateError by remember { mutableStateOf<String?>(null) }
-    var showUpdateDialog by remember { mutableStateOf(false) }
-    var isLatestVersion by remember { mutableStateOf(false) }
-    var isDownloading by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableFloatStateOf(0f) }
-    var downloadError by remember { mutableStateOf<String?>(null) }
-
-    if (showUpdateDialog && updateInfo != null) {
-        GlassDialog(
-            onDismissRequest = { if (!isDownloading) { showUpdateDialog = false } },
-            title = stringResource(R.string.update_available, updateInfo!!.versionName),
-            body = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp)
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    if (isDownloading) {
-                        if (downloadProgress >= 0f) {
-                            Text("${stringResource(R.string.update_downloading)} ${(downloadProgress * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium)
-                            Spacer(Modifier.height(8.dp))
-                            LinearProgressIndicator(progress = { downloadProgress }, modifier = Modifier.fillMaxWidth())
-                        } else {
-                            // Total size unknown (chunked transfer) — indeterminate progress
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.update_downloading), style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                        downloadError?.let {
-                            Spacer(Modifier.height(8.dp))
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        }
-                    } else {
-                        val changelog = updateInfo!!.changelog
-                        if (changelog.isBlank()) {
-                            Text(
-                                text = stringResource(R.string.update_no_changelog),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        } else {
-                            Markdown(
-                                content = changelog.take(4000),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showUpdateDialog = false }) { Text(stringResource(R.string.update_later)) }
-            },
-            confirmButton = {
-                if (!isDownloading) {
-                    FilledTonalButton(onClick = {
-                        isDownloading = true
-                        downloadError = null
-                        downloadProgress = 0f
-                        scope.launch {
-                            dev.tsdroid.update.InAppUpdater.downloadAndInstall(
-                                context = context,
-                                downloadUrl = updateInfo!!.downloadUrl,
-                                onProgress = { progress ->
-                                    downloadProgress = progress.progress
-                                    if (progress.state == dev.tsdroid.update.InAppUpdater.DownloadState.FAILED) {
-                                        downloadError = progress.error
-                                        isDownloading = false
-                                    } else if (progress.state == dev.tsdroid.update.InAppUpdater.DownloadState.DONE) {
-                                        showUpdateDialog = false
-                                    }
-                                }
-                            )
-                            isDownloading = false
-                        }
-                    }) { Text(stringResource(R.string.update_download)) }
-                }
-            },
-        )
-    }
-
+private fun UpdateCheckRow() {
+    val updates = LocalAppUpdates.current
+    val state by updates.state.collectAsStateWithLifecycle()
     SettingsClickableRow(
         label = stringResource(R.string.update_check),
-        onClick = {
-            if (!isCheckingUpdate) {
-                isCheckingUpdate = true; isLatestVersion = false; updateInfo = null; updateError = null
-                scope.launch {
-                    val result = dev.tsdroid.update.UpdateChecker.checkForUpdate(versionName)
-                    updateInfo = result.update
-                    updateError = result.error
-                    if (result.update != null) showUpdateDialog = true
-                    else if (result.error == null) isLatestVersion = true
-                    isCheckingUpdate = false
-                }
-            }
-        },
+        onClick = { updates.check(manual = true) },
         trailing = {
+            val result = state.result
             when {
-                isCheckingUpdate -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                updateInfo != null -> Text(stringResource(R.string.update_found), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                updateError != null -> Text(updateError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                isLatestVersion -> Text(stringResource(R.string.update_already_latest), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                else -> {}
+                state.checking -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                state.downloading -> Text(stringResource(R.string.update_downloading),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                result?.update != null -> Text(stringResource(R.string.update_found),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                result?.error != null -> Text(result.error, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+                result != null -> Text(stringResource(R.string.update_already_latest),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
     )

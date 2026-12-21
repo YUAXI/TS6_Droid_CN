@@ -5,7 +5,9 @@
     <string name="language_simplified_chinese">简体中文</string>
     <string name="language_english">English</string>
     <string name="language_french">Français</string>
-    <string name="language_change_title">Appliquer la modification de langue ?</string>
+    <string name="app_language">Langue de l’application</string>
+    <string name="language_change_title">Changer de langue ?</string>
+    <string name="language_save_failed">Impossible d’enregistrer la langue. Réessayez.</string>
     <string name="language_change_message">L’application doit redémarrer pour appliquer %1$s.</string>
     <string name="restart">Redémarrer</string>
     <string name="mute_user">Mute user</string>
@@ -18,6 +20,12 @@
     <!-- ConnectionScreen -->
     <string name="server_address">Adresse du serveur</string>
     <string name="server_address_placeholder">localhost:9987</string>
+    <string name="server_address_or_alias">Adresse ou surnom du serveur</string>
+    <string name="server_alias_not_found">Aucun serveur trouvé pour ce surnom myTeamSpeak.</string>
+    <string name="server_alias_failed">Impossible de rechercher ce surnom. Vérifiez votre connexion ou utilisez l’adresse du serveur.</string>
+    <string name="spacer_channel">Séparateur n°%1$d</string>
+    <string name="channel_full">Ce salon ou son groupe de salons est complet.</string>
+    <string name="channel_join_refused">Accès refusé. Vérifiez vos permissions ou saisissez le mot de passe si nécessaire.</string>
     <string name="nickname">Pseudo</string>
     <string name="password_optional">Mot de passe (optionnel)</string>
     <string name="channel_optional">Channel (optionnel)</string>
@@ -29,7 +37,8 @@
     <string name="browse_channels">Parcourir les channels</string>
     <string name="connecting">Connexion\u2026</string>
     <string name="connect">Se connecter</string>
-    <string name="add_bookmark">Ajouter un favori</string>
+    <string name="connect_auto_save">La connexion enregistre le serveur et le mot de passe saisi sur cet appareil.</string>
+    <string name="bookmark_save_failed">Impossible d’enregistrer ce serveur.</string>
     <string name="edit_bookmark">Modifier le favori</string>
     <string name="save">Enregistrer</string>
     <string name="bookmarks">Favoris</string>
@@ -127,6 +136,7 @@
     <string name="update_download">Mettre à jour</string>
     <string name="update_downloading">Téléchargement en cours</string>
     <string name="update_later">Plus tard</string>
+    <string name="update_hide">Masquer</string>
     <string name="update_no_changelog">Aucun journal de modifications</string>
     <string name="close">Fermer</string>
     <string name="filter_all">Tous</string>
@@ -203,21 +213,17 @@
 
     <!-- AboutScreen -->
     <string name="about_software">À propos</string>
-    <string name="about_back">← Retour</string>
-    <string name="about_credits_title">Crédits &amp; Origines</string>
-    <string name="about_credits_desc">Ce projet est basé sur l\'excellent projet open-source de Grégory D, avec une localisation approfondie et des améliorations de fonctionnalités. Un grand merci à l\'auteur original pour ses contributions exceptionnelles à la communauté vocale open-source !</string>
-    <string name="about_enhancement_title">Déclaration de Localisation &amp; Amélioration</string>
-    <string name="about_enhancement_desc">Cette version propose une localisation en texte intégral par yuaxi, ainsi qu\'une refonte complète du code de compatibilité système pour résoudre plusieurs problèmes de plantage en arrière-plan. De plus, pour le cas d\'utilisation des communications vocales tactiques sur mobile, un développement secondaire exclusif a ajouté des fonctionnalités de base telles que la [Console Flottante Translucide Minimaliste], optimisant considérablement l\'expérience d\'interaction micro/muet pendant l\'e-sport et les jeux.</string>
-    <string name="about_license_title">Licence Open Source (GPLv3)</string>
-    <string name="about_license_desc">Ce projet suit strictement la licence open-source GNU GPLv3 (GNU General Public License v3). Cela signifie que tout individu ou équipe modifiant ou dérivant des redistributions de ce projet DOIT le garder entièrement open-source, adopter inconditionnellement la licence GPLv3, et conserver l\'attribution des droits d\'auteur de l\'auteur original (Grégory D) et du développeur secondaire (yuaxi). Toute forme de redistribution en source fermée, de chiffrement secondaire ou de profit secret est strictement interdite !</string>
-    <string name="about_repo_title">Dépôt Source Officiel &amp; Mises à jour</string>
-    <string name="about_repo_desc">Le code source complet de ce projet, les itérations officielles des fonctionnalités, les optimisations de l\'expérience et les correctifs d\'urgence seront publiés en priorité et de manière indépendante sur mon dépôt GitHub officiel. N\'hésitez pas à mettre une étoile (Star), à suivre, à signaler des problèmes (Issues) ou à soumettre des PR :</string>
-    <string name="about_repo_link">🔗 Cliquez pour visiter le dépôt GitHub open-source de yuaxi</string>
-    <string name="about_warning_title">⚠️ Avertissement de Fraude</string>
-    <string name="about_warning_desc">Ce programme est un produit purement bénévole et à but non lucratif destiné à l\'échange technique open-source. Il est entièrement GRATUIT et entièrement OPEN-SOURCE ! Toute forme de vente commerciale, d\'achat groupé ou de facturation via des codes d\'activation est strictement interdite. Si vous avez obtenu ce logiciel via des canaux payants (tels que des bots de revente, des plateformes de trading, des services de téléchargement payants, etc.), vous avez été victime d\'une arnaque ! Veuillez immédiatement lancer une demande de remboursement pour infraction sur la plateforme, et rendez-vous sur le dépôt open-source officiel pour signaler les revendeurs au marché noir !</string>
+    <string name="about_summary">Client TeamSpeak 3 / 6 libre et gratuit pour les appels vocaux, les discussions de groupe et les messages privés.</string>
+    <string name="about_qq">Groupe QQ</string>
+    <string name="about_copy_qq">Copier le numéro du groupe</string>
+    <string name="about_repo_title">Code sur GitHub</string>
+    <string name="about_issues">Signaler un problème</string>
+    <string name="about_license_title">Licence</string>
+    <string name="about_credits">Créé par Grégory D · Traduit et maintenu par yuaxi</string>
+    <string name="about_link_error">Impossible d’ouvrir le lien</string>
+    <string name="about_contributors_link">Voir les contributeurs sur GitHub</string>
     <string name="about_contributors_title">Contributeurs</string>
     <string name="about_contributions_count">%1$d contributions</string>
-    <string name="contributors_load_error">Échec du chargement</string>
 
     <!-- Fiabilité en arrière-plan -->
     <string name="reconnect_in_progress">Reconnexion… (tentative %1$d)</string>

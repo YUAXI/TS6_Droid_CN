@@ -32,10 +32,13 @@
     <string name="theme_motion">Réduire les animations</string>
     <string name="theme_radius">Rayon des coins</string>
     <string name="theme_gradient">Fond dégradé</string>
-    <string name="theme_blue">Bleu</string>
-    <string name="theme_violet">Violet</string>
-    <string name="theme_teal">Sarcelle</string>
-    <string name="theme_rose">Rose</string>
+    <string name="theme_blue">Bleu pingouin</string>
+    <string name="theme_violet">Violet Pride</string>
+    <string name="theme_teal">Vert amour</string>
+    <string name="theme_red">Rouge rage</string>
+    <string name="theme_orange">Orange Kimi</string>
+    <string name="theme_black">Noir Mamba</string>
+    <string name="theme_pink">Rose musclé</string>
     <string name="overlay_title">Fenêtre flottante</string>
     <string name="overlay_alpha">Opacité</string>
     <string name="overlay_mini">Démarrer en bulle</string>

@@ -1,7 +1,7 @@
 package dev.tsdroid.ui.component
 
 private val SPACER_REGEX = Regex(
-    """^\[([clr*]?)spacer(\d*)\](.*)""",
+    """^\[([clr*]?)spacer[^\[\]]*\](.*)""",
     RegexOption.IGNORE_CASE,
 )
 
@@ -22,5 +22,5 @@ fun parseSpacer(name: String): SpacerInfo? {
         "" -> SpacerType.LEFT
         else -> return null
     }
-    return SpacerInfo(type, match.groupValues[3])
+    return SpacerInfo(type, match.groupValues[2])
 }

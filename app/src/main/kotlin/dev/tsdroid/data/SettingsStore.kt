@@ -16,6 +16,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.settingsDataStore by preferencesDataStore(name = "settings")
@@ -50,7 +51,7 @@ enum class ChatPattern {
 
 data class Appearance(
     val mode: Int = 0,
-    val accent: Int = 0,
+    val accent: ThemeAccent = ThemeAccent.BLUE,
     val radius: Int = 23,
     val liquid: Boolean = true,
     val reducedMotion: Boolean = false,
@@ -74,7 +75,7 @@ class SettingsStore(private val context: Context) {
     val appearance = context.settingsDataStore.data.map { p ->
         Appearance(
             mode = (p[modeKey] ?: 0).coerceIn(0, 2),
-            accent = (p[accentKey] ?: 0).coerceIn(0, 3),
+            accent = ThemeAccent.fromSetting(p[accentKey]),
             radius = (p[radiusKey] ?: 23).coerceIn(12, 30),
             liquid = p[glassKey] ?: true,
             reducedMotion = p[reducedKey] ?: false,
@@ -88,7 +89,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setAppearance(value: Appearance) {
         context.settingsDataStore.edit { p ->
             p[modeKey] = value.mode
-            p[accentKey] = value.accent
+            p[accentKey] = value.accent.id
             p[radiusKey] = value.radius
             p[glassKey] = value.liquid
             p[reducedKey] = value.reducedMotion
@@ -108,22 +109,26 @@ class SettingsStore(private val context: Context) {
         .map { it[KEY_MIC_GAIN] ?: 1.0f }
 
     val receivedPreviews: Flow<Boolean> = context.settingsDataStore.data
-        .map { it[KEY_RECEIVED_PREVIEWS] ?: false }
+        .map { it[KEY_RECEIVED_PREVIEWS] ?: true }
 
     suspend fun setReceivedPreviews(enabled: Boolean) {
         context.settingsDataStore.edit { it[KEY_RECEIVED_PREVIEWS] = enabled }
     }
 
     val showLinkThumbnails: Flow<Boolean> = context.settingsDataStore.data
-        .map { it[KEY_SHOW_LINK_THUMBNAILS] ?: false }
+        .map { it[KEY_SHOW_LINK_THUMBNAILS] ?: true }
 
-    // Default off: auto-fetching remote images from chat links leaks the
-    // user's IP to arbitrary servers; users can opt in
     val autoLoadImages: Flow<Boolean> = context.settingsDataStore.data
-        .map { it[KEY_AUTO_LOAD_IMAGES] ?: false }
+        .map { it[KEY_AUTO_LOAD_IMAGES] ?: true }
 
-    val language: Flow<String> = context.settingsDataStore.data
-        .map { it[KEY_LANGUAGE] ?: "zh" }
+    suspend fun loadLanguage(): String = appLanguage.load {
+        try {
+            context.settingsDataStore.data.first()[KEY_LANGUAGE] ?: "zh"
+        } catch (e: java.io.IOException) {
+            android.util.Log.w("SettingsStore", "Unable to load language", e)
+            "zh"
+        }
+    }
 
     val enableFloatingWindow: Flow<Boolean> = context.settingsDataStore.data
         .map { it[KEY_ENABLE_FLOATING_WINDOW] ?: true }
@@ -145,7 +150,9 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun setLanguage(language: String) {
-        context.settingsDataStore.edit { it[KEY_LANGUAGE] = language }
+        appLanguage.save(language) {
+            context.settingsDataStore.edit { it[KEY_LANGUAGE] = language }
+        }
     }
 
     /**

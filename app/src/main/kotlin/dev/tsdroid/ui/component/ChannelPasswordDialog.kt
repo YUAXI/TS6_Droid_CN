@@ -30,6 +30,7 @@ import dev.tsdroid.han.R
 @Composable
 fun ChannelPasswordDialog(
     channelName: String,
+    passwordKnown: Boolean,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -39,6 +40,8 @@ fun ChannelPasswordDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.channel_password_title, channelName),
         body = {
+            // JNI also reports a generic permission refusal through this event.
+            if (!passwordKnown) Text(stringResource(R.string.channel_join_refused))
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it },

@@ -48,6 +48,15 @@ class SpacerParserTest {
     }
 
     @Test
+    fun namedAndNumberedSpacersKeepTheirDisplayText() {
+        assertEquals(SpacerInfo(SpacerType.LEFT, ""), parseSpacer("[spacer42]"))
+        assertEquals(SpacerInfo(SpacerType.REPEAT, "──"), parseSpacer("[*spacer-top]──"))
+        assertEquals(SpacerInfo(SpacerType.CENTER, "[公告]"), parseSpacer("[cspacer大厅][公告]"))
+        assertNull(parseSpacer("[spacer123"))
+        assertNull(parseSpacer("[spacer[bad]"))
+    }
+
+    @Test
     fun `regular channel names are not spacers`() {
         assertNull(parseSpacer("Lobby"))
         assertNull(parseSpacer(" поговорим"))

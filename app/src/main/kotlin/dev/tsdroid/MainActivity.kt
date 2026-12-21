@@ -1,86 +1,107 @@
 package dev.tsdroid
 
-import android.content.Context
+import android.content.res.Configuration
 import android.os.Bundle
+import android.view.ContextThemeWrapper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import dev.tsdroid.data.SessionSnapshotStore
-import dev.tsdroid.data.SettingsStore
+import dev.tsdroid.data.appLanguage
+import dev.tsdroid.data.appLocale
+import dev.tsdroid.han.R
 import dev.tsdroid.service.TsConnectionService
 import dev.tsdroid.ui.component.CrashReportOverlay
 import dev.tsdroid.ui.component.GlassOverlayHost
+import dev.tsdroid.ui.component.LocalAppUpdates
 import dev.tsdroid.ui.component.LocalGlassOverlayHost
+import dev.tsdroid.ui.component.UpdateDialog
 import dev.tsdroid.ui.component.rememberGlassOverlayHostState
 import dev.tsdroid.ui.screen.AppNavigation
 import dev.tsdroid.ui.screen.SplashScreen
 import dev.tsdroid.ui.theme.LocalNightMode
 import dev.tsdroid.ui.theme.TsDroidTheme
+import dev.tsdroid.update.UpdateViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
-
-    override fun attachBaseContext(newBase: Context) {
-        // The language has to be settled before anything is inflated, so it is the first thing the
-        // activity needs. It is normally already read by now — TsDroidApp starts that read on a
-        // background thread while the process comes up — and blocking here is only the fallback for
-        // having lost that race.
-        val languageTag = TsDroidApp.preloadedLanguage()
-            ?: runBlocking(Dispatchers.IO) { SettingsStore(newBase).language.first() }
-        val locale = java.util.Locale.forLanguageTag(languageTag)
-        java.util.Locale.setDefault(locale)
-        val config = newBase.resources.configuration
-        config.setLocale(locale)
-        config.setLocales(android.os.LocaleList(locale))
-        val updatedContext = newBase.createConfigurationContext(config)
-        super.attachBaseContext(updatedContext)
-    }
+    private val updateModel by viewModels<UpdateViewModel>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            var showSplash by remember { mutableStateOf(true) }
-            TsDroidTheme {
-                val dark = LocalNightMode.current
-                SideEffect {
-                    WindowCompat.getInsetsController(window, window.decorView).apply {
-                        isAppearanceLightStatusBars = !dark
-                        isAppearanceLightNavigationBars = !dark
-                    }
+            // Keep the Activity in the context chain while preferences load asynchronously.
+            val tag by appLanguage.current.collectAsState()
+            val locale = appLocale(tag)
+            LaunchedEffect(locale) { java.util.Locale.setDefault(locale) }
+            val context = remember(locale, LocalConfiguration.current) {
+                ContextThemeWrapper(this@MainActivity, R.style.Theme_TSDroid).apply {
+                    applyOverrideConfiguration(Configuration().apply { setLocale(locale) })
                 }
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Surface(modifier = Modifier.fillMaxSize()) {
-                        if (showSplash) {
-                            SplashScreen(onReady = { showSplash = false })
-                        } else {
-                            // Host dialogs above the floating bars, outside the calling screen's clip.
-                            val overlayHost = rememberGlassOverlayHostState()
-                            CompositionLocalProvider(LocalGlassOverlayHost provides overlayHost) {
-                                AppNavigation()
-                            }
-                            GlassOverlayHost(overlayHost)
+            }
+            CompositionLocalProvider(
+                LocalContext provides context,
+                LocalConfiguration provides context.resources.configuration,
+            ) {
+                AppContent(ready = tag != null)
+            }
+        }
+    }
+
+    @Composable
+    private fun AppContent(ready: Boolean) {
+        TsDroidTheme {
+            val dark = LocalNightMode.current
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    if (!ready) {
+                        SplashScreen()
+                    } else {
+                        // Host dialogs above the floating bars, outside the calling screen's clip.
+                        val overlayHost = rememberGlassOverlayHostState()
+                        CompositionLocalProvider(
+                            LocalGlassOverlayHost provides overlayHost,
+                            LocalAppUpdates provides updateModel.updates,
+                        ) {
+                            AppNavigation()
                         }
+                        GlassOverlayHost(overlayHost)
+                        // Let the active dialog finish before showing an update, including after auto-reconnect.
+                        if (overlayHost.content == null) UpdateDialog(updateModel.updates)
                     }
-                    // Sits above everything, including the splash: an uncaught exception
-                    // from the previous run is written by TsDroidApp and surfaced here so
-                    // users without adb can still report the stack.
-                    CrashReportOverlay()
                 }
+                // Sits above everything, including the splash: an uncaught exception
+                // from the previous run is written by TsDroidApp and surfaced here so
+                // users without adb can still report the stack.
+                CrashReportOverlay()
             }
         }
     }
 
     override fun onStart() {
         super.onStart()
+        // onStop leaves this flag set across configuration changes.
+        if (!TsDroidApp.isAppForeground) updateModel.updates.check()
         TsDroidApp.isAppForeground = true
         // The floating window exists for the time the app is *not* on screen: coming back hides it,
         // and the service brings it back the next time the app goes away. The service decides on its
@@ -88,10 +109,15 @@ class MainActivity : ComponentActivity() {
         val service = TsConnectionService.instance
         if (service != null) {
             service.setAppInForeground(true)
-        } else if (SessionSnapshotStore(this).exists()) {
-            // A background start may have been denied. The service checks the
-            // preference and attempt budget again before it opens a socket.
-            TsConnectionService.requestResume(this)
+        } else {
+            lifecycleScope.launch {
+                val saved = withContext(Dispatchers.IO) { SessionSnapshotStore(applicationContext).exists() }
+                if (saved && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                    TsConnectionService.instance == null
+                ) {
+                    TsConnectionService.requestResume(this@MainActivity)
+                }
+            }
         }
     }
 

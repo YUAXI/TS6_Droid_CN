@@ -32,10 +32,13 @@
     <string name="theme_motion">Reduce motion</string>
     <string name="theme_radius">Corner radius</string>
     <string name="theme_gradient">Gradient background</string>
-    <string name="theme_blue">Blue</string>
-    <string name="theme_violet">Violet</string>
-    <string name="theme_teal">Teal</string>
-    <string name="theme_rose">Rose</string>
+    <string name="theme_blue">Penguin Blue</string>
+    <string name="theme_violet">Pride Purple</string>
+    <string name="theme_teal">Love Green</string>
+    <string name="theme_red">Rage Red</string>
+    <string name="theme_orange">Kimi Orange</string>
+    <string name="theme_black">Mamba Black</string>
+    <string name="theme_pink">Chad Pink</string>
     <string name="overlay_title">Floating window</string>
     <string name="overlay_alpha">Opacity</string>
     <string name="overlay_mini">Start as a bubble</string>

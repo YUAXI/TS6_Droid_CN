@@ -37,13 +37,13 @@ object UpdateChecker {
             conn.setRequestProperty("Accept", "application/vnd.github.v3+json")
             conn.setRequestProperty("User-Agent", "TS6-Droid/2.0")
 
-            if (conn.responseCode != 200) {
+            val json = try {
+                val status = conn.responseCode
+                if (status != 200) return@withContext CheckResult(null, "HTTP $status")
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {
                 conn.disconnect()
-                return@withContext CheckResult(null, "服务器返回 ${conn.responseCode}")
             }
-
-            val json = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
 
             val obj = JSONObject(json)
             val tagName = obj.optString("tag_name", "")

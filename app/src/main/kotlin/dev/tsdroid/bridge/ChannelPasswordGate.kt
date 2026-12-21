@@ -1,5 +1,11 @@
 package dev.tsdroid.bridge
 
+import dev.tslib.Event
+
+// ChannelMaxclientsReached and ChannelMaxfamilyReached are final move failures.
+internal fun Event.isChannelFull(): Boolean = type == "command_error" &&
+    (data["error_id"] as? Number)?.toInt() in 0x0309..0x030a
+
 /** Accessed on the native dispatcher. A generic permission error can also
  * produce channel_password_required, even after a successful move. */
 internal class ChannelPasswordGate {

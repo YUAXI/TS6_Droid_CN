@@ -1052,6 +1052,9 @@ private fun ChannelsList(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!channel.hasPassword) {
+                Text(stringResource(R.string.channel_join_refused), style = MaterialTheme.typography.bodySmall)
+            }
             Spacer(Modifier.height(4.dp))
             OutlinedTextField(
                 value = password,

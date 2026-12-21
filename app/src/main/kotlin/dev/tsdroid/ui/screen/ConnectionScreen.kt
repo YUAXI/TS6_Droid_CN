@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -50,7 +52,6 @@ import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,7 +83,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -105,6 +108,7 @@ import dev.tsdroid.ui.component.GlassDialog
 import dev.tsdroid.ui.component.GlassMenuItem
 import dev.tsdroid.ui.component.LiquidGlassNavBar
 import dev.tsdroid.ui.component.LiquidGlassNavItem
+import dev.tsdroid.ui.component.TAB_SWITCH_MS
 import dev.tsdroid.ui.component.AppPanel
 import dev.tsdroid.ui.icon.AppIcons
 import dev.tsdroid.ui.component.ServerEmblem
@@ -229,7 +233,7 @@ fun ConnectionScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .onGloballyPositioned { rootSize = it.size },
+            .onSizeChanged { rootSize = it },
     ) {
         AppBackground()
 
@@ -253,7 +257,10 @@ fun ConnectionScreen(
                 pager = pagerState,
                 onSelect = { index ->
                     selectedTab = index
-                    scope.launch { if (reduced) pagerState.scrollToPage(index) else pagerState.animateScrollToPage(index) }
+                    scope.launch {
+                        if (reduced) pagerState.scrollToPage(index)
+                        else pagerState.animateScrollToPage(index, animationSpec = tween(TAB_SWITCH_MS))
+                    }
                 },
             )
         }
@@ -308,35 +315,36 @@ fun ConnectionScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
-                // Keep the off-screen tab composed: its scroll position and expansion state would
-                // otherwise reset every time the user swipes away and back.
-                beyondViewportPageCount = 1,
             ) { page ->
                 if (page == 0) {
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                            .padding(horizontal = 15.dp, vertical = 8.dp),
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         if (sessionRunning) {
-                            ActiveSessionCard(onConnected, onChat)
+                            item(key = "active") { ActiveSessionCard(onConnected, onChat) }
                         }
                         if (bookmarks.isEmpty()) {
-                            AppCard(modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.fillMaxWidth().padding(22.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    ServerEmblem("TS6", modifier = Modifier.size(50.dp))
-                                    Text(stringResource(R.string.no_connection), style = MaterialTheme.typography.bodyMedium)
-                                    Button(onClick = { showBottomSheet = true }) {
-                                        Text(stringResource(R.string.add_server))
+                            item(key = "empty") {
+                                AppCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(Modifier.fillMaxWidth().padding(22.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        ServerEmblem("TS6", modifier = Modifier.size(50.dp))
+                                        Text(stringResource(R.string.no_connection), style = MaterialTheme.typography.bodyMedium)
+                                        Button(onClick = { showBottomSheet = true }) {
+                                            Text(stringResource(R.string.add_server))
+                                        }
                                     }
                                 }
                             }
                         } else {
-                            Text(stringResource(R.string.my_bookmarks), Modifier.padding(start = 6.dp, top = 6.dp),
-                                style = MaterialTheme.typography.labelLarge)
-                            bookmarks.forEachIndexed { index, bookmark ->
+                            item(key = "title") {
+                                Text(stringResource(R.string.my_bookmarks), Modifier.padding(start = 6.dp, top = 6.dp),
+                                    style = MaterialTheme.typography.labelLarge)
+                            }
+                            itemsIndexed(bookmarks, contentType = { _, _ -> "bookmark" }) { index, bookmark ->
                                 AppCard(
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -366,19 +374,16 @@ fun ConnectionScreen(
                                         ) {
                                             Text(stringResource(R.string.connect))
                                         }
-                                        var anchorRight by remember { mutableFloatStateOf(0f) }
-                                        var anchorBottom by remember { mutableFloatStateOf(0f) }
+                                        var anchor by remember { mutableStateOf<LayoutCoordinates?>(null) }
                                         IconButton(
                                             onClick = {
-                                                menuIndex = index
-                                                menuAnchorRight = anchorRight
-                                                menuAnchorBottom = anchorBottom
-                                            },
-                                            modifier = Modifier.onGloballyPositioned { coordinates ->
+                                                val coordinates = anchor?.takeIf { it.isAttached } ?: return@IconButton
                                                 val position = coordinates.positionInRoot()
-                                                anchorRight = position.x + coordinates.size.width
-                                                anchorBottom = position.y + coordinates.size.height
+                                                menuAnchorRight = position.x + coordinates.size.width
+                                                menuAnchorBottom = position.y + coordinates.size.height
+                                                menuIndex = index
                                             },
+                                            modifier = Modifier.onPlaced { anchor = it },
                                         ) {
                                             Icon(AppIcons.More, contentDescription = stringResource(R.string.more_actions), Modifier.size(21.dp))
                                         }
@@ -386,7 +391,7 @@ fun ConnectionScreen(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(84.dp).navigationBarsPadding())
+                        item(key = "bottom") { Spacer(Modifier.height(84.dp).navigationBarsPadding()) }
                     }
                 } else {
                     SettingsPage(
@@ -434,6 +439,7 @@ fun ConnectionScreen(
                     body = {
                         ChannelTree(
                             channels = browsedChannels,
+                            selectingChannel = true,
                             users = emptyList(),
                             onChannelClick = { viewModel.selectChannel(it) },
                             modifier = Modifier
@@ -604,7 +610,7 @@ fun ConnectionScreen(
                                     OutlinedTextField(
                                     value = address,
                                     onValueChange = { viewModel.address.value = it },
-                                    label = { Text(stringResource(R.string.server_address)) },
+                                    label = { Text(stringResource(R.string.server_address_or_alias)) },
                                     placeholder = { Text(stringResource(R.string.server_address_placeholder)) },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
@@ -661,6 +667,11 @@ fun ConnectionScreen(
                                 )
 
                                 }
+                                Text(
+                                    stringResource(R.string.connect_auto_save),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 // Outside the scrolling block, so the actions never scroll out of reach.
                                 Row(
                                     modifier = Modifier
@@ -686,13 +697,16 @@ fun ConnectionScreen(
                                         Text(stringResource(if (isConnecting) R.string.connecting else R.string.connect))
                                     }
 
-                                    FilledTonalButton(onClick = {
-                                        viewModel.saveBookmark()
-                                        showBottomSheet = false
-                                    }) {
-                                        Icon(AppIcons.Star, contentDescription = null)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text(stringResource(if (isEditing) R.string.save else R.string.add_bookmark))
+                                    if (isEditing) {
+                                        FilledTonalButton(
+                                            enabled = !isConnecting,
+                                            onClick = {
+                                                viewModel.saveBookmark()
+                                                showBottomSheet = false
+                                            },
+                                        ) {
+                                            Text(stringResource(R.string.save))
+                                        }
                                     }
                                 }
                             }

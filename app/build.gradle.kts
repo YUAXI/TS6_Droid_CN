@@ -14,8 +14,8 @@ android {
         applicationId = "com.yuaxi.ts6droid.cn"
         minSdk = 29
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.2.0-Han"
+        versionCode = 17
+        versionName = "2.2.2-Han"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -23,8 +23,8 @@ android {
             // arm64-v8a is the only ABI whose libtslib_jni.so is current: the x86_64 copy
             // predates the file-manager/permission API, and armeabi-v7a / x86 have no core
             // library at all. Restricting to one ABI keeps every installed device working
-            // instead of letting x86_64 silently fail or 32-bit devices die on launch,
-            // because TsDroidApp loads libtslib_jni during class initialisation.
+            // instead of letting x86_64 silently fail or 32-bit devices crash
+            // when the first native client or identity is created.
             abiFilters += listOf("arm64-v8a")
         }
     }
@@ -101,6 +101,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     sourceSets {

@@ -7,18 +7,22 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.provider.Settings
 import android.util.Log
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.tsdroid.bridge.MAX_NICKNAME_COLLISION_ATTEMPTS
+import dev.tsdroid.bridge.ServerAddressResolver
+import dev.tsdroid.bridge.ServerAliasException
 import dev.tsdroid.bridge.hasNicknameCollision
 import dev.tsdroid.bridge.nicknameWithCollisionSuffix
 import dev.tsdroid.han.R
 import dev.tsdroid.data.BookmarkStore
 import dev.tsdroid.data.ServerBookmark
 import dev.tsdroid.data.SessionSnapshotStore
+import dev.tsdroid.data.localized
 import dev.tsdroid.service.TsConnectionService
 import dev.tslib.Channel
 import dev.tslib.ChannelTree
@@ -36,6 +40,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 class ConnectionViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
@@ -79,7 +84,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     init {
         // Load bookmark icons from disk cache
         viewModelScope.launch {
-            bookmarkStore.bookmarks.collect { list ->
+            bookmarks.collect { list ->
+                if (list.none { it.iconId != 0L }) return@collect
                 loadBookmarkIcons(list)
             }
         }
@@ -98,7 +104,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             val found = mutableMapOf<Long, ImageBitmap>()
             for (b in bookmarks) {
                 if (b.iconId == 0L) continue
-                if (_bookmarkIcons.value.containsKey(b.iconId)) continue
+                if (b.iconId in found || _bookmarkIcons.value.containsKey(b.iconId)) continue
                 val file = File(iconsDir, b.iconId.toString())
                 if (file.exists() && file.length() > 0) {
                     val bitmap = BitmapFactory.decodeFile(file.absolutePath)
@@ -123,19 +129,20 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     private var connectJob: kotlinx.coroutines.Job? = null
     private var cloneBypassIdentity: Identity? = null
 
-    private data class ConnectionInput(
-        val address: String,
-        val nickname: String
-    )
-
-    /**
-     * Validates and normalizes the server address and nickname before connection.
-     *
-     * @return Validated connection input, or `null` if validation fails.
-     */
-    private fun getValidatedConnectionInput(): ConnectionInput? {
+    private fun formBookmark(): ServerBookmark {
         val addr = address.value.trim()
-        val nick = nickname.value.trim()
+        return ServerBookmark(
+            name = if (addr.count { it == ':' } <= 1) addr.substringBefore(':') else addr,
+            address = addr,
+            nickname = nickname.value.trim(),
+            password = password.value.trim().takeIf { it.isNotEmpty() },
+            channel = channel.value.takeUnless { it.isBlank() },
+        )
+    }
+
+    private fun validate(input: ServerBookmark): Boolean {
+        val addr = input.address
+        val nick = input.nickname
 
         val errorRes = when {
             addr.isEmpty() || nick.isEmpty() ->
@@ -148,20 +155,47 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         }
 
         if (errorRes != null) {
-            _error.value = getApplication<Application>().getString(errorRes)
-            return null
+            _error.value = getApplication<Application>().localized().getString(errorRes)
+            return false
         }
-
-        return ConnectionInput(
-            address = addr,
-            nickname = nick
-        )
+        return true
     }
 
     fun connect(onConnected: () -> Unit) {
-        val input = getValidatedConnectionInput() ?: return
+        val input = formBookmark()
+        if (!validate(input)) return
+        val index = _editingIndex.value
+        clearFields()
+        startConnection(input, onConnected, saveAt = index)
+    }
+
+    fun connectBookmark(bookmark: ServerBookmark, onConnected: () -> Unit) {
+        if (validate(bookmark)) startConnection(bookmark, onConnected)
+    }
+
+    private fun startConnection(input: ServerBookmark, onConnected: () -> Unit, saveAt: Int? = null) {
+        connectJob?.cancel()
+        _connectionState.value = ConnectionState.CONNECTING
+        _error.value = null
+        connectJob = viewModelScope.launch {
+            // Persist the exact form snapshot before navigating, even if the server is offline.
+            if (saveAt != null) persistBookmark(input, saveAt)
+            connectToServer(input) {
+                try {
+                    bookmarkStore.saveLastBookmarkAddress(input.address)
+                } catch (e: IOException) {
+                    Log.w(TAG, "Failed to remember last server", e)
+                }
+                onConnected()
+            }
+        }
+    }
+
+    private suspend fun connectToServer(input: ServerBookmark, onConnected: suspend () -> Unit) {
         val addr = input.address
         val nick = input.nickname
+        val initialChannel = input.channel
+        val pw = input.password
 
         val existingService = TsConnectionService.instance
         if (existingService?.hasActiveConnection(addr) == true) {
@@ -171,15 +205,12 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        _connectionState.value = ConnectionState.CONNECTING
-        _error.value = null
-
         val context = getApplication<Application>()
 
         // Check for overlay permission before starting the service
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
             _connectionState.value = ConnectionState.DISCONNECTED
-            _error.value = context.getString(R.string.error_overlay_permission_required)
+            _error.value = context.localized().getString(R.string.error_overlay_permission_required)
             val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}"))
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
@@ -191,57 +222,49 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             ContextCompat.startForegroundService(context, intent)
         } catch (e: Exception) {
             _connectionState.value = ConnectionState.DISCONNECTED
-            _error.value = e.message ?: getApplication<Application>().getString(R.string.connection_failed)
+            _error.value = e.message ?: getApplication<Application>().localized().getString(R.string.connection_failed)
             return
         }
 
-        // Cancel any previous connection attempt to avoid stale collectors
-        connectJob?.cancel()
+        var attempts = 0
+        while (TsConnectionService.instance == null && attempts < 50) {
+            kotlinx.coroutines.delay(100)
+            attempts++
+        }
 
-        // Wait for the service instance to be available
-        connectJob = viewModelScope.launch {
-            var attempts = 0
-            while (TsConnectionService.instance == null && attempts < 50) {
-                kotlinx.coroutines.delay(100)
-                attempts++
+        val service = TsConnectionService.instance
+        if (service == null) {
+            _connectionState.value = ConnectionState.DISCONNECTED
+            _error.value = getApplication<Application>().localized().getString(R.string.error_service_start_failed)
+            return
+        }
+
+        try {
+            val identity = getOrCreateIdentity()
+            // NOTE: this identity is deliberately NOT closed here. The service
+            // keeps it in SessionParams and borrows the native handle again on
+            // every auto-reconnect attempt; Identity.borrow() throws once
+            // close() has been called, so closing it would silently kill
+            // auto-reconnect. Destruction is deferred by the borrow protocol
+            // until the last client releases it.
+            var connectionFailure = service.connect(addr, identity, nick, pw, initialChannel)
+            if (connectionFailure?.isTooManyClonesFailure() == true) {
+                Log.w(TAG, "Too many clones for saved identity; retrying with a temporary identity")
+                connectionFailure = service.connect(addr, getCloneBypassIdentity(), nick, pw, initialChannel)
             }
 
-            val service = TsConnectionService.instance
-            if (service == null) {
+            if (connectionFailure == null) {
+                _connectionState.value = ConnectionState.CONNECTED
+                onConnected()
+            } else {
                 _connectionState.value = ConnectionState.DISCONNECTED
-                _error.value = getApplication<Application>().getString(R.string.error_service_start_failed)
-                return@launch
+                _error.value = connectionFailure.connectionMessage(R.string.connection_failed)
             }
-
-            try {
-                val identity = getOrCreateIdentity()
-                // NOTE: this identity is deliberately NOT closed here. The service
-                // keeps it in SessionParams and borrows the native handle again on
-                // every auto-reconnect attempt; Identity.borrow() throws once
-                // close() has been called, so closing it would silently kill
-                // auto-reconnect. Destruction is deferred by the borrow protocol
-                // until the last client releases it.
-                val pw = password.value.trim().takeIf { it.isNotEmpty() }
-                var connectionFailure = service.connect(addr, identity, nick, pw)
-                if (connectionFailure?.isTooManyClonesFailure() == true) {
-                    Log.w(TAG, "Too many clones for saved identity; retrying with a temporary identity")
-                    connectionFailure = service.connect(addr, getCloneBypassIdentity(), nick, pw)
-                }
-
-                if (connectionFailure == null) {
-                    _connectionState.value = ConnectionState.CONNECTED
-                    onConnected()
-                } else {
-                    _connectionState.value = ConnectionState.DISCONNECTED
-                    _error.value = connectionFailure.message
-                        ?: getApplication<Application>().getString(R.string.connection_failed)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _connectionState.value = ConnectionState.DISCONNECTED
-                _error.value = e.message ?: getApplication<Application>().getString(R.string.connection_failed)
-            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _connectionState.value = ConnectionState.DISCONNECTED
+            _error.value = e.message ?: getApplication<Application>().localized().getString(R.string.connection_failed)
         }
     }
 
@@ -282,21 +305,6 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         if (state != _connectionState.value) _connectionState.value = state
     }
 
-    fun connectBookmark(bookmark: ServerBookmark, onConnected: () -> Unit) {
-        address.value = bookmark.address
-        nickname.value = bookmark.nickname
-        password.value = bookmark.password ?: ""
-        channel.value = bookmark.channel ?: ""
-        viewModelScope.launch {
-            try {
-                bookmarkStore.saveLastBookmarkAddress(bookmark.address)
-            } catch (_: Exception) {
-                // Ignore address save failure; connection may still proceed.
-            }
-        }
-        connect(onConnected)
-    }
-
     fun tryAutoReconnect(onConnected: () -> Unit) {
         if (autoReconnectAttempted) return
         autoReconnectAttempted = true
@@ -312,9 +320,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
             val list = bookmarkStore.bookmarks.first()
             val bookmark = list.find { it.address == lastAddr } ?: return@launch
             // The interrupted call may be on a different server from the last bookmark.
-            if (TsConnectionService.instance?.isSessionBusy == true ||
-                SessionSnapshotStore(getApplication()).exists()
-            ) return@launch
+            val saved = withContext(Dispatchers.IO) { SessionSnapshotStore(getApplication()).exists() }
+            if (saved || TsConnectionService.instance?.isSessionBusy == true || connectJob?.isActive == true) return@launch
             connectBookmark(bookmark, onConnected)
         }
     }
@@ -324,24 +331,19 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun saveBookmark() {
-        val addr = address.value.trim()
-        val nick = nickname.value.trim()
-        if (addr.isEmpty()) return
-        val bookmark = ServerBookmark(
-            name = addr.substringBefore(":"),
-            address = addr,
-            nickname = nick,
-            password = password.value.trim().takeIf { it.isNotEmpty() },
-            channel = channel.value.trim().takeIf { it.isNotEmpty() },
-        )
-        viewModelScope.launch {
-            val idx = _editingIndex.value
-            if (idx >= 0) {
-                bookmarkStore.replace(idx, bookmark)
-            } else {
-                bookmarkStore.add(bookmark)
-            }
-            clearFields()
+        val bookmark = formBookmark()
+        val index = _editingIndex.value
+        if (bookmark.address.isEmpty() || index < 0) return
+        clearFields()
+        viewModelScope.launch { persistBookmark(bookmark, index) }
+    }
+
+    private suspend fun persistBookmark(bookmark: ServerBookmark, index: Int) {
+        try {
+            bookmarkStore.saveBookmark(bookmark, index)
+        } catch (e: IOException) {
+            Log.w(TAG, "Failed to save server", e)
+            Toast.makeText(getApplication<Application>().localized(), R.string.bookmark_save_failed, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -374,10 +376,19 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         channel.value = ""
     }
 
+    private fun Throwable.connectionMessage(fallback: Int): String {
+        val app = getApplication<Application>().localized()
+        return if (this is ServerAliasException) {
+            app.getString(if (notFound) R.string.server_alias_not_found else R.string.server_alias_failed)
+        } else message ?: app.getString(fallback)
+    }
+
     fun browseChannels() {
-        val input = getValidatedConnectionInput() ?: return
+        val input = formBookmark()
+        if (!validate(input)) return
         val addr = input.address
         val nick = input.nickname
+        val pw = input.password
 
         isBrowsing.value = true
         _error.value = null
@@ -385,13 +396,13 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             try {
                 val channels = withContext(Dispatchers.IO) {
+                    val endpoint = ServerAddressResolver.resolve(addr)
                     // Probe with a throwaway identity: browsing must not sign
                     // in with the user's persistent identity — the server log
                     // records the quick joins, and an active session with the
                     // same identity risks a toomanyclones kick
                     val identity = Identity()
                     try {
-                        val pw = password.value.trim().takeIf { it.isNotEmpty() }
                         var lastFailure: Throwable? = null
 
                         for (attempt in 0 until MAX_NICKNAME_COLLISION_ATTEMPTS) {
@@ -404,7 +415,7 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                                     if (e is CancellationException) throw e
                                     Log.w(TAG, "Failed to update identity nickname before browsing", e)
                                 }
-                                val c = Client(addr, identity, candidateNick, pw, null)
+                                val c = Client(endpoint.address, identity, candidateNick, pw, null)
                                 client = c
                                 c.waitConnected()
                                 // Pump events until channels are available (or timeout)
@@ -446,7 +457,8 @@ class ConnectionViewModel(application: Application) : AndroidViewModel(applicati
                 browsedChannels.value = channels
                 showChannelPicker.value = true
             } catch (e: Exception) {
-                _error.value = e.message ?: getApplication<Application>().getString(R.string.browse_failed)
+                if (e is CancellationException) throw e
+                _error.value = e.connectionMessage(R.string.browse_failed)
             } finally {
                 isBrowsing.value = false
             }

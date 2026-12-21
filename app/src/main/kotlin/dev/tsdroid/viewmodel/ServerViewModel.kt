@@ -27,6 +27,7 @@ import dev.tsdroid.data.PrivateConversations
 import dev.tsdroid.data.ChatLinkParser
 import dev.tsdroid.data.attachmentPath
 import dev.tsdroid.data.SettingsStore
+import dev.tsdroid.data.localized
 import dev.tsdroid.data.UserAudioStore
 import dev.tsdroid.han.R
 import dev.tsdroid.service.ReconnectStatus
@@ -613,7 +614,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
             } finally {
                 _avatarBusy.value = false
             }
-            Toast.makeText(app, if (success) R.string.avatar_uploaded else R.string.avatar_failed,
+            Toast.makeText(app.localized(), if (success) R.string.avatar_uploaded else R.string.avatar_failed,
                 Toast.LENGTH_SHORT).show()
         }
     }
@@ -844,7 +845,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         if (text.isBlank()) return
         tsClient?.sendChannelMessage(text)
         _channelMessages.value = _channelMessages.value + ChatMessage(
-            sender = getApplication<Application>().getString(R.string.me_sender), text = text, isMe = true,
+            sender = getApplication<Application>().localized().getString(R.string.me_sender), text = text, isMe = true,
         )
         pendingOwnEchoes.addLast(PendingEcho("channel", null, text, System.currentTimeMillis()))
         scheduleSave()
@@ -866,7 +867,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         val clientId = clientIdForPeerKey(resolvedKey) ?: return
         tsClient?.sendPrivateMessage(clientId, text)
         val msg = ChatMessage(
-            sender = getApplication<Application>().getString(R.string.me_sender), text = text, isMe = true, isPrivate = true, senderId = clientId,
+            sender = getApplication<Application>().localized().getString(R.string.me_sender), text = text, isMe = true, isPrivate = true, senderId = clientId,
         )
         val current = _privateMessages.value.toMutableMap()
         current[resolvedKey] = (current[resolvedKey] ?: emptyList()) + msg
@@ -1185,15 +1186,15 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
             val path = "/$fileName"
             val success = client.uploadFile(channelId, path, data, overwrite = true)
             if (success) {
-                val addr = serverAddress ?: "localhost"
-                val host = addr.substringBefore(':')
-                val port = addr.substringAfter(':', "9987")
+                val endpoint = client.connectedEndpoint ?: return@launch
+                val host = endpoint.host
+                val port = (endpoint.port ?: 9987).toString()
                 val fileDateTime = System.currentTimeMillis() / 1000
                 val ts3Url = buildTs3FileUrl(host, port, channelId, "/", fileName, data.size.toLong(), fileDateTime)
 
                 val isImage = ChatLinkParser.isImageName(fileName)
                 val attachment = FileAttachment(fileName, data.size.toLong(), fileId = "", isImage, channelId = channelId)
-                val meSender = getApplication<Application>().getString(R.string.me_sender)
+                val meSender = getApplication<Application>().localized().getString(R.string.me_sender)
 
                 val resolvedKey = if (isPrivate && targetPeerKey != null) resolvePeerKey(targetPeerKey) else null
                 val privateTargetId = resolvedKey?.let { clientIdForPeerKey(it) }
@@ -1228,7 +1229,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
 
         val state = MutableStateFlow<DownloadState>(DownloadState.Downloading)
         val client = tsClient ?: run {
-            state.value = DownloadState.Error(getApplication<Application>().getString(R.string.error_not_connected))
+            state.value = DownloadState.Error(getApplication<Application>().localized().getString(R.string.error_not_connected))
             return state
         }
 
@@ -1236,7 +1237,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
         // that don't exist on this server so a crafted link can't make the
         // client pull files from an arbitrary channel
         if (attachment.channelId != 0L && _channels.value.isNotEmpty() && _channels.value.none { it.id == attachment.channelId }) {
-            state.value = DownloadState.Error(getApplication<Application>().getString(R.string.download_failed))
+            state.value = DownloadState.Error(getApplication<Application>().localized().getString(R.string.download_failed))
             return state
         }
 
@@ -1268,7 +1269,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
                     state.value = DownloadState.Done(null, dlUri)
                 }
             } else {
-                state.value = DownloadState.Error(getApplication<Application>().getString(R.string.download_failed))
+                state.value = DownloadState.Error(getApplication<Application>().localized().getString(R.string.download_failed))
             }
         }
         return state
@@ -1289,7 +1290,7 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
             contentValues.put(MediaStore.Downloads.IS_PENDING, 0)
             context.contentResolver.update(uri, contentValues, null, null)
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, context.getString(R.string.file_saved, fileName), Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, context.localized().getString(R.string.file_saved, fileName), Toast.LENGTH_SHORT).show()
             }
             uri
         } catch (e: Exception) {
@@ -1410,15 +1411,15 @@ class ServerViewModel(application: Application) : AndroidViewModel(application) 
     fun shareFile(targetPeerKey: String?, fileName: String, fileSize: Long) {
         val channelId = currentChannelId()
         if (channelId == 0L) return
-        val addr = serverAddress ?: return
-        val host = addr.substringBefore(':')
-        val port = addr.substringAfter(':', "9987")
+        val endpoint = tsClient?.connectedEndpoint ?: return
+        val host = endpoint.host
+        val port = (endpoint.port ?: 9987).toString()
         val currentPath = _currentFilePath.value
         val ts3Url = buildTs3FileUrl(host, port, channelId, currentPath, fileName, fileSize)
         val isImage = ChatLinkParser.isImageName(fileName)
         val path = attachmentPath(currentPath, fileName) ?: return
         val attachment = FileAttachment(path, fileSize, fileId = "", isImage, channelId = channelId)
-        val meSender = getApplication<Application>().getString(R.string.me_sender)
+        val meSender = getApplication<Application>().localized().getString(R.string.me_sender)
 
         val resolvedKey = targetPeerKey?.let { resolvePeerKey(it) }
         val privateTargetId = resolvedKey?.let { clientIdForPeerKey(it) }

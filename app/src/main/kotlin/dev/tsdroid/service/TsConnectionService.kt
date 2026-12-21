@@ -14,7 +14,6 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
 import android.os.IBinder
-import android.os.LocaleList
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
@@ -45,11 +44,14 @@ import dev.tsdroid.TsDroidApp
 import dev.tsdroid.bridge.AudioBridge
 import dev.tsdroid.bridge.AvatarCache
 import dev.tsdroid.bridge.TsClient
+import dev.tsdroid.bridge.isChannelFull
 import dev.tsdroid.data.AwayStatus
 import dev.tsdroid.data.BookmarkStore
 import dev.tsdroid.data.SessionSnapshot
 import dev.tsdroid.data.SessionSnapshotStore
 import dev.tsdroid.data.SettingsStore
+import dev.tsdroid.data.appLanguage
+import dev.tsdroid.data.localized
 import dev.tsdroid.han.R
 import dev.tsdroid.ui.theme.TsDroidTheme
 import dev.tslib.Channel
@@ -57,7 +59,6 @@ import dev.tslib.ConnectionState
 import dev.tslib.Identity
 import dev.tslib.User
 import java.io.File
-import java.util.Locale
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +75,6 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -196,6 +196,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
     private var overlayView: ComposeView? = null
     private var overlayLayoutParams: WindowManager.LayoutParams? = null
 
+    private var strings by mutableStateOf<Context>(this)
     private var overlayConnected by mutableStateOf(false)
     private var overlayChannelName by mutableStateOf<String?>(null)
     private var overlayActiveSpeakerId by mutableStateOf<Int?>(null)
@@ -339,6 +340,16 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         sessionStore = SessionSnapshotStore(applicationContext)
         keepAliveStats = KeepAliveStats(applicationContext)
         Log.d(TAG, "Foreground Service Created")
+        var language = appLanguage.current.value
+        strings = localized(language)
+        appLanguage.current.onEach { next ->
+            if (language != next) {
+                language = next
+                strings = localized(next)
+                createNotificationChannel()
+                if (tsClient.isConnected || _reconnect.value.active) updateNotification()
+            }
+        }.launchIn(serviceScope)
         // Created here rather than in Application.onCreate: this service is the only thing that posts
         // on the channel, and creating it on every app start was a binder round trip on the way to the
         // first frame — for users who never connect at all, too.
@@ -373,6 +384,9 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         // the only place a whisper frame is distinguishable from channel talk.
         tsClient.events.onEach { event ->
             when (event.type) {
+                "command_error" -> if (event.isChannelFull()) {
+                    Toast.makeText(strings, R.string.channel_full, Toast.LENGTH_SHORT).show()
+                }
                 "talk_status_start" -> {
                     val speakerId = (event.data["user_id"] as? Number)?.toInt()
                     val isWhisper = event.data["is_whisper"] as? Boolean ?: false
@@ -728,7 +742,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         try {
             Toast.makeText(
                 applicationContext,
-                getString(R.string.whisper_talk_toast, nickname),
+                strings.getString(R.string.whisper_talk_toast, nickname),
                 Toast.LENGTH_SHORT,
             ).show()
         } catch (e: Exception) {
@@ -878,7 +892,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
                 lastWhisperHintAt = now
                 Toast.makeText(
                     applicationContext,
-                    getString(R.string.whisper_need_targets),
+                    strings.getString(R.string.whisper_need_targets),
                     Toast.LENGTH_SHORT,
                 ).show()
             }
@@ -1034,25 +1048,25 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val serverName = tsClient.serverInfo.value?.name ?: getString(R.string.connecting)
+        val serverName = tsClient.serverInfo.value?.name ?: strings.getString(R.string.connecting)
         val reconnect = _reconnect.value
         val micStatus = audioBridge.micStatus.value
         val statusText = when {
             reconnect.active ->
-                getString(R.string.reconnect_notification, maxOf(reconnect.attempt, 1))
+                strings.getString(R.string.reconnect_notification, maxOf(reconnect.attempt, 1))
             // A session rebuilt in the background cannot always hold the microphone (see
             // startServiceForeground): say so instead of showing "microphone unavailable", which
             // reads like a broken device.
             resumedInBackground && micStatus != AudioBridge.MicStatus.RUNNING ->
-                getString(R.string.keep_alive_mic_pending)
+                strings.getString(R.string.keep_alive_mic_pending)
             micStatus == AudioBridge.MicStatus.UNAVAILABLE ->
-                getString(R.string.mic_unavailable_short)
+                strings.getString(R.string.mic_unavailable_short)
             else -> serverName
         }
-        val muteLabel = getString(if (audioBridge.isMuted.value) R.string.notif_unmute else R.string.notif_mute)
+        val muteLabel = strings.getString(if (audioBridge.isMuted.value) R.string.notif_unmute else R.string.notif_mute)
 
         return NotificationCompat.Builder(this, TsDroidApp.CHANNEL_ID_CONNECTION)
-            .setContentTitle(getString(R.string.app_name))
+            .setContentTitle(strings.getString(R.string.app_name))
             .setContentText(statusText)
             .setSmallIcon(R.drawable.ic_voice_notification)
             .setContentIntent(contentIntent)
@@ -1066,7 +1080,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             // notification that the ROM hides is one the ROM feels free to kill around.
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, muteLabel, muteIntent)
-            .addAction(0, getString(R.string.disconnect), disconnectIntent)
+            .addAction(0, strings.getString(R.string.disconnect), disconnectIntent)
             .build()
     }
 
@@ -1084,10 +1098,10 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             TsDroidApp.CHANNEL_ID_CONNECTION,
-            getString(R.string.channel_connection),
+            strings.getString(R.string.channel_connection),
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = getString(R.string.channel_connection_desc)
+            description = strings.getString(R.string.channel_connection_desc)
             setShowBadge(false)
             // Silent: the notification is a status line, not an event.
             setSound(null, null)
@@ -1117,7 +1131,13 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             (address == null || tsClient.serverAddress == address)
     }
 
-    suspend fun connect(address: String, identity: Identity, nickname: String, password: String?): Throwable? {
+    suspend fun connect(
+        address: String,
+        identity: Identity,
+        nickname: String,
+        password: String?,
+        initialChannel: String? = null,
+    ): Throwable? {
         if (isStopping) {
             return IllegalStateException("Connection service is still stopping. Please try again.")
         }
@@ -1126,7 +1146,7 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         // was removed. Do not leave a successful second attempt without a foreground service.
         if (foregroundTypes == 0 && !startServiceForeground()) {
             manualConnectPending = false
-            return IllegalStateException(getString(R.string.error_service_start_failed))
+            return IllegalStateException(strings.getString(R.string.error_service_start_failed))
         }
         if (tsClient.isConnected || audioBridge.isCapturing.value) audioBridge.stopCapture()
         WhisperManager.detach()
@@ -1147,7 +1167,9 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         resumedInBackground = false
         isIntentionalDisconnect = false
         try {
-            val failure = connectInternal(address, identity, nickname, password, isReconnect = false)
+            val failure = connectInternal(
+                address, identity, nickname, password, isReconnect = false, initialChannel = initialChannel,
+            )
             if (failure == null && !isStopping) {
                 sessionParams = SessionParams(address, identity, nickname, password)
                 lastChannelId = currentChannelId()
@@ -1165,9 +1187,10 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
         nickname: String,
         password: String?,
         isReconnect: Boolean,
+        initialChannel: String? = null,
     ): Throwable? {
         return try {
-            tsClient.connect(address, identity, nickname, password)
+            tsClient.connect(address, identity, nickname, password, initialChannel)
             if (isStopping) throw kotlinx.coroutines.CancellationException("Service stopping")
             acquireWakeLock()
             // Process resurrection has no trustworthy manual mute state. Restore listening
@@ -1447,7 +1470,6 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             }
         }
 
-        val strings = overlayStringsContext()
         val composeView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@TsConnectionService)
             setViewTreeViewModelStoreOwner(this@TsConnectionService)
@@ -1815,24 +1837,6 @@ class TsConnectionService : LifecycleService(), ViewModelStoreOwner, SavedStateR
             windowManager.updateViewLayout(view, layout)
         } catch (_: Exception) {
         }
-    }
-
-    /**
-     * A context with the app's chosen language applied.
-     *
-     * The service's own resources follow the system locale, while the rest of the app runs in the
-     * language picked in settings (the Activity applies it in `attachBaseContext`) — without this the
-     * floating window would be the one surface left in the wrong language.
-     */
-    private fun overlayStringsContext(): Context {
-        val languageTag = runCatching {
-            runBlocking { SettingsStore(this@TsConnectionService).language.first() }
-        }.getOrDefault("zh")
-        val locale = Locale.forLanguageTag(languageTag)
-        val configuration = resources.configuration
-        configuration.setLocale(locale)
-        configuration.setLocales(LocaleList(locale))
-        return createConfigurationContext(configuration)
     }
 
     fun hideFloatingWindow() {

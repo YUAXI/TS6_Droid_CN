@@ -7,7 +7,10 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,13 +25,14 @@ class BookmarkStore(private val context: Context) {
         private val KEY_LAST_BOOKMARK_ADDRESS = stringPreferencesKey("last_bookmark_address")
     }
 
-    val bookmarks: Flow<List<ServerBookmark>> = context.dataStore.data.map { prefs ->
-        val json = prefs[KEY_BOOKMARKS] ?: "[]"
-        parseBookmarks(json)
-    }
+    val bookmarks: Flow<List<ServerBookmark>> = context.dataStore.data
+        .map { it[KEY_BOOKMARKS] ?: "[]" }
+        .distinctUntilChanged()
+        .map(::parseBookmarks)
+        .flowOn(Dispatchers.Default)
 
     val autoReconnect: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[KEY_AUTO_RECONNECT] ?: false
+        prefs[KEY_AUTO_RECONNECT] ?: true
     }
 
     suspend fun setAutoReconnect(enabled: Boolean) {
@@ -43,10 +47,10 @@ class BookmarkStore(private val context: Context) {
         }
     }
 
-    suspend fun add(bookmark: ServerBookmark) {
+    suspend fun saveBookmark(bookmark: ServerBookmark, editingIndex: Int) {
         context.dataStore.edit { prefs ->
             val current = parseBookmarks(prefs[KEY_BOOKMARKS] ?: "[]")
-            prefs[KEY_BOOKMARKS] = serializeBookmarks(current + bookmark)
+            prefs[KEY_BOOKMARKS] = serializeBookmarks(current.withBookmark(bookmark, editingIndex))
         }
     }
 
@@ -55,22 +59,6 @@ class BookmarkStore(private val context: Context) {
             val current = parseBookmarks(prefs[KEY_BOOKMARKS] ?: "[]").toMutableList()
             if (index in current.indices) {
                 current.removeAt(index)
-                prefs[KEY_BOOKMARKS] = serializeBookmarks(current)
-            }
-        }
-    }
-
-    suspend fun replace(index: Int, bookmark: ServerBookmark) {
-        context.dataStore.edit { prefs ->
-            val current = parseBookmarks(prefs[KEY_BOOKMARKS] ?: "[]").toMutableList()
-            if (index in current.indices) {
-                // Preserve serverName and iconId from the old bookmark if not set
-                val old = current[index]
-                current[index] = bookmark.copy(
-                    serverName = bookmark.serverName ?: old.serverName,
-                    iconId = if (bookmark.iconId != 0L) bookmark.iconId else old.iconId,
-                    emblem = old.emblem,
-                )
                 prefs[KEY_BOOKMARKS] = serializeBookmarks(current)
             }
         }

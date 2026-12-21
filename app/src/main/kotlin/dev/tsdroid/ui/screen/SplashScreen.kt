@@ -13,15 +13,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.tsdroid.han.R
-import kotlinx.coroutines.delay
 
 @Composable
-fun SplashScreen(onReady: () -> Unit) {
-    LaunchedEffect(Unit) {
-        delay(350L)
-        onReady()
-    }
-
+fun SplashScreen() {
     Box(
         modifier = Modifier
             .fillMaxSize()

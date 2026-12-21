@@ -9,6 +9,10 @@ package dev.tslib;
  * }</pre>
  */
 public final class BBCode {
+    static {
+        System.loadLibrary("tslib_jni");
+    }
+
     private BBCode() {}
 
     /**

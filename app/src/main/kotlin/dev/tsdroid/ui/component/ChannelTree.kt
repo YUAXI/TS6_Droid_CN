@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,11 +34,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,7 +52,9 @@ import dev.tslib.ChannelTree as JChannelTree
 import dev.tslib.User
 
 sealed class TreeItem {
-    data class ChannelNode(val channel: Channel, val depth: Int) : TreeItem()
+    data class ChannelNode(val channel: Channel, val depth: Int) : TreeItem() {
+        val spacer = parseSpacer(channel.name)
+    }
     data class UserNode(val user: User, val depth: Int) : TreeItem()
 }
 
@@ -70,27 +76,28 @@ fun ChannelTree(
     channelIcons: Map<Long, ImageBitmap> = emptyMap(),
     userAvatars: Map<String, ImageBitmap> = emptyMap(),
     selfId: Int? = null,
+    selectingChannel: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    // Filter nulls early — JNI arrays can contain null elements
-    @Suppress("USELESS_CAST")
+    // Talking and mute updates change the members, not the server's channel order.
+    val rooms = remember(channels) { orderedChannels(channels) }
     val safeUsers = remember(users) { users.filterNotNull() }
-    val flattened = remember(channels, safeUsers) { buildTreeItems(channels, safeUsers) }
-    val current = safeUsers.find { it.id == selfId }?.channelId
-    val expandable = remember(channels) {
-        channels.filterNotNull().filter { parseSpacer(it.name) == null }.map { it.id }.toSet()
+    val members = remember(safeUsers) { safeUsers.groupBy { it.channelId } }
+    val current = remember(safeUsers, selfId) { safeUsers.find { it.id == selfId }?.channelId }
+    val expandable = remember(rooms) {
+        rooms.mapNotNullTo(mutableSetOf()) { if (it.spacer == null) it.channel.id else null }
     }
     var folded by remember { mutableStateOf(emptySet<Long>()) }
     LaunchedEffect(current, expandable) {
         val parents = channels.filterNotNull().associate { it.id to it.parentId }
         folded = folded.intersect(expandable) - channelPath(current, parents)
     }
-    val treeItems = remember(flattened, folded) { visibleTreeItems(flattened, folded) }
+    val visibleRooms = remember(rooms, folded) { visibleTreeItems(rooms, folded) }
+    val treeItems = remember(visibleRooms, members, folded) {
+        buildTreeItems(visibleRooms, members, folded)
+    }
     val radius = LocalAppearance.current.radius.dp
     val reduced = LocalAppearance.current.reducedMotion
-    val userCountByChannel = remember(safeUsers) {
-        safeUsers.groupingBy { it.channelId }.eachCount()
-    }
 
     Column(modifier) {
         Row(Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -105,11 +112,11 @@ fun ChannelTree(
                     is TreeItem.ChannelNode -> "ch_${item.channel.id}"
                     is TreeItem.UserNode -> "usr_${item.user.id}"
                 }
-            }) { index ->
+            }, contentType = { index -> treeItems[index] is TreeItem.UserNode }) { index ->
                 val item = treeItems[index]
-                val channel = (item as? TreeItem.ChannelNode)?.channel
-                val spacer = channel?.let { parseSpacer(it.name) } != null
-                val start = channel != null
+                val room = item as? TreeItem.ChannelNode
+                val spacer = room?.spacer != null
+                val start = room != null
                 val end = treeItems.getOrNull(index + 1) !is TreeItem.UserNode
                 val top = if (start) radius else 0.dp
                 val bottom = if (end) radius else 0.dp
@@ -127,9 +134,11 @@ fun ChannelTree(
                     when (item) {
                         is TreeItem.ChannelNode -> ChannelRow(
                             channel = item.channel,
-                            userCount = userCountByChannel[item.channel.id] ?: 0,
+                            spacer = item.spacer,
+                            userCount = members[item.channel.id]?.size ?: 0,
                             expanded = item.channel.id !in folded,
                             current = item.channel.id == current,
+                            selectingChannel = selectingChannel,
                             onExpand = {
                                 val id = item.channel.id
                                 folded = if (id in folded) folded - id else folded + id
@@ -167,7 +176,7 @@ internal fun channelPath(current: Long?, parents: Map<Long, Long>): Set<Long> {
     return path
 }
 
-internal fun visibleTreeItems(rows: List<TreeItem>, folded: Set<Long>): List<TreeItem> {
+internal fun <T : TreeItem> visibleTreeItems(rows: List<T>, folded: Set<Long>): List<T> {
     if (folded.isEmpty()) return rows
     var hiddenBelow = Int.MAX_VALUE
     return rows.filter { row ->
@@ -185,58 +194,19 @@ internal fun visibleTreeItems(rows: List<TreeItem>, folded: Set<Long>): List<Tre
 @Composable
 private fun ChannelRow(
     channel: Channel,
+    spacer: SpacerInfo?,
     userCount: Int,
     expanded: Boolean,
     current: Boolean,
+    selectingChannel: Boolean,
     onExpand: () -> Unit,
     onJoin: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     isWhisperTarget: Boolean = false,
     icon: ImageBitmap? = null,
 ) {
-    val spacer = remember(channel.name) { parseSpacer(channel.name) }
-
     if (spacer != null) {
-        when (spacer.type) {
-            SpacerType.REPEAT -> {
-                HorizontalDivider(
-                    modifier = Modifier.padding(
-                        start = 0.dp, top = 4.dp, bottom = 4.dp, end = 8.dp,
-                    ),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-            }
-            else -> {
-                val align = when (spacer.type) {
-                    SpacerType.CENTER -> TextAlign.Center
-                    SpacerType.RIGHT -> TextAlign.End
-                    else -> TextAlign.Start
-                }
-                val hasText = spacer.displayText.isNotEmpty()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = 0.dp,
-                            top = if (hasText) 4.dp else 2.dp,
-                            bottom = if (hasText) 4.dp else 2.dp,
-                            end = 8.dp,
-                        ),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = spacer.displayText.ifEmpty { " " },
-                        style = MaterialTheme.typography.bodySmall,
-                        textAlign = align,
-                        maxLines = 1,
-                        overflow = TextOverflow.Clip,
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
+        SpacerChannelRow(channel, spacer, userCount, current, selectingChannel, onJoin)
     } else {
         val angle by animateFloatAsState(
             if (expanded) 90f else 0f, tween(if (LocalAppearance.current.reducedMotion) 0 else 180),
@@ -259,7 +229,7 @@ private fun ChannelRow(
                 Icon(AppIcons.Chevron,
                     stringResource(if (expanded) R.string.collapse_room else R.string.expand_room, channel.name),
                     Modifier.size(32.dp).combinedClickable(onClick = onExpand)
-                        .padding(6.dp).rotate(angle))
+                        .padding(6.dp).graphicsLayer { rotationZ = angle })
                 if (icon != null) Image(icon, null, Modifier.size(20.dp), contentScale = ContentScale.Fit)
                 Text(channel.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -277,45 +247,102 @@ private fun ChannelRow(
                 TextButton(onClick = onJoin, colors = ButtonDefaults.filledTonalButtonColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.primary,
-                )) { Text(stringResource(R.string.join_voice)) }
+                )) { Text(stringResource(if (selectingChannel) R.string.select_channel else R.string.join_voice)) }
             }
         }
     }
 }
 
-private fun buildTreeItems(channels: List<Channel>, users: List<User>): List<TreeItem> {
+@Composable
+private fun SpacerChannelRow(
+    channel: Channel,
+    spacer: SpacerInfo,
+    userCount: Int,
+    current: Boolean,
+    selectingChannel: Boolean,
+    onJoin: () -> Unit,
+) {
+    var showMenu by remember(channel.id, current) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val label = spacer.displayText.takeUnless { it.isBlank() || spacer.type == SpacerType.REPEAT }
+        ?: stringResource(R.string.spacer_channel, channel.id)
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)
+            .clickable(
+                enabled = !current,
+                role = Role.Button,
+                onClickLabel = stringResource(R.string.more_actions),
+                onClick = { showMenu = true },
+            )
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (spacer.type == SpacerType.REPEAT) {
+            HorizontalDivider(Modifier.weight(1f), color = colors.outlineVariant)
+        } else {
+            Text(
+                text = spacer.displayText,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = when (spacer.type) {
+                    SpacerType.CENTER -> TextAlign.Center
+                    SpacerType.RIGHT -> TextAlign.End
+                    else -> TextAlign.Start
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = colors.onSurfaceVariant,
+            )
+        }
+        if (userCount > 0) Text("($userCount)", style = MaterialTheme.typography.labelSmall)
+        if (channel.hasPassword) Icon(AppIcons.Lock, stringResource(R.string.channel_password_required),
+            Modifier.size(14.dp))
+        if (current) {
+            Text(stringResource(R.string.current_room), color = colors.primary,
+                style = MaterialTheme.typography.labelMedium)
+        } else {
+            Box {
+                Icon(AppIcons.More, label, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(if (selectingChannel) R.string.select_channel else R.string.channel_join)) },
+                        leadingIcon = { Icon(AppIcons.Channel, null) },
+                        onClick = {
+                            showMenu = false
+                            onJoin()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun orderedChannels(channels: List<Channel>): List<TreeItem.ChannelNode> {
     if (channels.isEmpty()) return emptyList()
-
-    // Filter out any null elements that may come from JNI
-    @Suppress("USELESS_CAST")
-    val safeChannels = channels.filterNotNull()
-    @Suppress("USELESS_CAST")
-    val safeUsers = users.filterNotNull()
-
-    if (safeChannels.isEmpty()) return emptyList()
-
-    val tree = JChannelTree.fromChannels(safeChannels.toTypedArray())
-    val usersByChannel = safeUsers.groupBy { it.channelId }
-
-
-    val items = mutableListOf<TreeItem>()
-
-    fun addChannel(channel: Channel, depth: Int) {
-        items.add(TreeItem.ChannelNode(channel, depth))
-        // Add users in this channel
-        usersByChannel[channel.id]?.forEach { user ->
-            items.add(TreeItem.UserNode(user, depth + 1))
+    val rows = ArrayList<TreeItem.ChannelNode>(channels.size)
+    JChannelTree.fromChannels(channels.filterNotNull().toTypedArray()).use { tree ->
+        fun addChannel(channel: Channel, depth: Int) {
+            rows.add(TreeItem.ChannelNode(channel, depth))
+            tree.getChildren(channel.id).forEach { child ->
+                if (child != null) addChannel(child, depth + 1)
+            }
         }
-        // Add sub-channels (filter nulls from JNI array)
-        tree.getChildren(channel.id)?.filterNotNull()?.forEach { child ->
-            addChannel(child, depth + 1)
+        tree.roots.forEach { root -> if (root != null) addChannel(root, 0) }
+    }
+    return rows
+}
+
+internal fun buildTreeItems(
+    rooms: List<TreeItem.ChannelNode>,
+    members: Map<Long, List<User>>,
+    folded: Set<Long>,
+): List<TreeItem> = buildList {
+    for (room in rooms) {
+        add(room)
+        if (room.channel.id !in folded) {
+            members[room.channel.id]?.forEach { add(TreeItem.UserNode(it, room.depth + 1)) }
         }
     }
-
-    try {
-        tree.roots?.filterNotNull()?.forEach { root -> addChannel(root, 0) }
-    } finally {
-        tree.close()
-    }
-    return items
 }

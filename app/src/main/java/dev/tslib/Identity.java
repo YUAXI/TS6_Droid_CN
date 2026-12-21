@@ -14,6 +14,10 @@ package dev.tslib;
  * }</pre>
  */
 public class Identity implements AutoCloseable {
+    static {
+        System.loadLibrary("tslib_jni");
+    }
+
     private long nativePtr;
 
     /** Set once {@link #close()} runs, even while a client still borrows the handle. */

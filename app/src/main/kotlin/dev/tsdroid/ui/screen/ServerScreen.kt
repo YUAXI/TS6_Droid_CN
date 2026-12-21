@@ -44,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +85,7 @@ import dev.tsdroid.data.SettingsStore
 import dev.tsdroid.ui.component.NicknameDialog
 import dev.tsdroid.ui.component.ServerInfoSheet
 import dev.tsdroid.ui.component.SessionDock
+import dev.tsdroid.ui.component.TAB_SWITCH_MS
 import dev.tsdroid.ui.component.SessionHeader
 import dev.tsdroid.ui.component.ShareTarget
 import dev.tsdroid.ui.component.UserPanelSheet
@@ -119,7 +121,9 @@ fun ServerScreen(
     val passwordRequiredFor by viewModel.passwordRequiredFor.collectAsStateWithLifecycle()
     val channelIcons by viewModel.channelIcons.collectAsStateWithLifecycle()
     val userAvatars by viewModel.avatars.collectAsStateWithLifecycle()
-    val serverInfo by viewModel.serverInfo.collectAsStateWithLifecycle()
+    val serverInfo = viewModel.serverInfo.collectAsStateWithLifecycle()
+    // Uptime changes regularly. Only the details sheet needs the full snapshot.
+    val serverTitle by remember(serverInfo) { derivedStateOf { serverInfo.value?.name } }
     val channelMessages by viewModel.channelMessages.collectAsStateWithLifecycle()
     val privateMessages by viewModel.privateMessages.collectAsStateWithLifecycle()
     val micMuted by viewModel.micMuted.collectAsStateWithLifecycle()
@@ -155,7 +159,7 @@ fun ServerScreen(
     val focus = LocalFocusManager.current
     fun selectChat(tab: Int) {
         if (!chatOpen || reduced) chatPager.requestScrollToPage(tab)
-        else chatScope.launch { chatPager.animateScrollToPage(tab, animationSpec = tween(260)) }
+        else chatScope.launch { chatPager.animateScrollToPage(tab, animationSpec = tween(TAB_SWITCH_MS)) }
         chatOpen = true
     }
     LaunchedEffect(chatTab) { focus.clearFocus() }
@@ -168,13 +172,18 @@ fun ServerScreen(
     var showVoiceDiagnostics by remember { mutableStateOf(false) }
     var showServerInfo by remember { mutableStateOf(false) }
 
-    val onlinePeers = remember(users, viewModel.myClientId) {
-        users.filter { it.id != viewModel.myClientId }.associateBy { PrivateConversations.keyFor(it.uid, it.id) }
-    }
+    val selfId = viewModel.myClientId
+    val onlinePeers = if (pickingPeer || pmTargetUid != null) {
+        remember(users, selfId) {
+            users.asSequence().filter { it.id != selfId }.associateBy { PrivateConversations.keyFor(it.uid, it.id) }
+        }
+    } else emptyMap()
     val pmTarget = pmTargetUid?.let { onlinePeers[it] }
-    val roomId = users.find { it.id == viewModel.myClientId }?.channelId
-    val roomName = channels.find { it.id == roomId }?.name ?: stringResource(R.string.tab_channel)
-    val myUid = users.firstOrNull { it.id == viewModel.myClientId }?.uid
+    val self = remember(users, selfId) { users.find { it.id == selfId } }
+    val roomId = self?.channelId
+    val roomName = remember(channels, roomId) { channels.find { it.id == roomId }?.name }
+        ?: stringResource(R.string.tab_channel)
+    val myUid = self?.uid
     val avatarBusy by viewModel.avatarBusy.collectAsStateWithLifecycle()
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null && !myUid.isNullOrEmpty()) viewModel.changeAvatar(uri, myUid)
@@ -252,7 +261,7 @@ fun ServerScreen(
 
     if (showServerInfo) {
         ServerInfoSheet(
-            info = serverInfo,
+            info = serverInfo.value,
             address = serverAddressLabel,
             onDismiss = { showServerInfo = false },
         )
@@ -274,8 +283,12 @@ fun ServerScreen(
     val receivedPreviews by settings.receivedPreviews.collectAsStateWithLifecycle(initialValue = false)
     val editScope = rememberCoroutineScope()
     var choosePattern by remember { mutableStateOf(false) }
-    val speakers = users.filter { it.channelId == roomId && it.isTalking }.joinToString { it.nickname }
-    val serverName = serverInfo?.name ?: stringResource(R.string.server)
+    val speakers = if (chatOpen && chatTab == 0) {
+        remember(users, roomId) {
+            users.asSequence().filter { it.channelId == roomId && it.isTalking }.joinToString { it.nickname }
+        }
+    } else ""
+    val serverName = serverTitle ?: stringResource(R.string.server)
     Box(modifier = Modifier.fillMaxSize()) {
         AppBackground()
         AnimatedVisibility(chatOpen, enter = fadeIn(tween(if (reduced) 0 else 190)),
@@ -440,7 +453,8 @@ fun ServerScreen(
                     animationSpec = tween(if (reduced) 0 else 230),
                     label = "fileManager",
                 )
-                if (fileManagerOpen || fileManagerProgress < 1f) {
+                val fileManagerVisible by remember { derivedStateOf { fileManagerProgress < 1f } }
+                if (fileManagerOpen || fileManagerVisible) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -617,6 +631,7 @@ fun ServerScreen(
     channelPasswordTarget?.let { channel ->
         ChannelPasswordDialog(
             channelName = channel.name,
+            passwordKnown = channel.hasPassword,
             onConfirm = { password ->
                 viewModel.moveToChannel(channel.id, password)
                 channelPasswordTarget = null

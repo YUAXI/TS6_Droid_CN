@@ -14,6 +14,10 @@ package dev.tslib;
  * }</pre>
  */
 public class Client implements AutoCloseable {
+    static {
+        System.loadLibrary("tslib_jni");
+    }
+
     private final Identity identity;
     private long nativePtr;
 

@@ -99,6 +99,10 @@ class TsClient {
     var serverAddress: String? = null
         private set
 
+    @Volatile
+    internal var connectedEndpoint: ServerEndpoint? = null
+        private set
+
     private val _events = MutableSharedFlow<Event>(extraBufferCapacity = 64)
     val events: SharedFlow<Event> = _events.asSharedFlow()
 
@@ -198,6 +202,7 @@ class TsClient {
                 delay(if (hadExistingClient) RECONNECT_AFTER_DISCONNECT_DELAY_MS else INITIAL_CONNECT_SETTLE_MS)
 
                 _state.value = ConnectionState.CONNECTING
+                val endpoint = ServerAddressResolver.resolve(address)
 
                 var lastFailure: Throwable? = null
                 for (attempt in 0 until MAX_NICKNAME_COLLISION_ATTEMPTS) {
@@ -212,7 +217,7 @@ class TsClient {
                             if (e is CancellationException) throw e
                             Log.w(TAG, "Failed to update identity nickname before connect", e)
                         }
-                        val c = Client(address, identity, candidateNickname, password, channel)
+                        val c = Client(endpoint.address, identity, candidateNickname, password, channel)
                         pendingClient = c
                         c.waitConnected()
                         pendingClientConnected = true
@@ -238,6 +243,7 @@ class TsClient {
                         client = c
                         pendingClient = null
                         serverAddress = address
+                        connectedEndpoint = endpoint
                         // A brand-new native client starts with no audio sink, and
                         // this is the only point where it is guaranteed to exist.
                         // Without the sink the new libtslib_jni delivers no voice
@@ -301,7 +307,7 @@ class TsClient {
                 throw Exception(lastFailure.userMessage() ?: "Server rejected the connection", lastFailure)
             } catch (e: Throwable) {
                 closeAfterNativeFailure()
-                if (e is CancellationException) throw e
+                if (e is CancellationException || e is ServerAliasException) throw e
 
                 Log.e("TS6_CRASH_PREVENTION", "Connection failed; native client cleaned up", e)
                 throw Exception("Connection failed: ${e.message ?: "Server busy or rejected"}", e)
@@ -431,6 +437,13 @@ class TsClient {
                 fileListCallbacks.remove("$channelId:$path")?.complete(entries)
             }
             "command_error" -> {
+                if (event.isChannelFull()) {
+                    // The service reports this even in the overlay. Do not open
+                    // a password prompt or roll back an unrelated chat message.
+                    passwordGate.movingTo(null, 0L)
+                    _passwordRequiredFor.value = null
+                    return
+                }
                 val message = event.data["message"] as? String ?: return
                 Log.w(TAG, "Command error: $message")
                 _commandErrors.tryEmit(message)
@@ -511,6 +524,7 @@ class TsClient {
     }
 
     private fun resetState() {
+        connectedEndpoint = null
         _state.value = ConnectionState.DISCONNECTED
         _channels.value = emptyList()
         _users.value = emptyList()

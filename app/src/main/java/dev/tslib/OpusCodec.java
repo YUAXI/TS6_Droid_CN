@@ -13,6 +13,10 @@ package dev.tslib;
  * }</pre>
  */
 public class OpusCodec implements AutoCloseable {
+    static {
+        System.loadLibrary("tslib_jni");
+    }
+
     private long nativePtr;
 
     /**
